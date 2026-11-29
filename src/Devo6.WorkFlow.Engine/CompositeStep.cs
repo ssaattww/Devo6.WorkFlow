@@ -1046,7 +1046,8 @@ public sealed class CompositeStep<TOut> : IStep<TOut>, IAsyncStep<TOut>, IWorkfl
                 using StepExecutionCancellation stepCancellation = CreateStepExecutionCancellation(
                     options.StepTimeout,
                     cancellationToken,
-                    options.StepTimeoutTokenObserver);
+                    options.StepTimeoutTokenObserver,
+                    options.TimeProvider);
 
                 try
                 {
@@ -1499,7 +1500,8 @@ public sealed class CompositeStep<TOut> : IStep<TOut>, IAsyncStep<TOut>, IWorkfl
     private static StepExecutionCancellation CreateStepExecutionCancellation(
         TimeSpan? stepTimeout,
         CancellationToken cancellationToken,
-        Action<CancellationToken>? timeoutTokenObserver)
+        Action<CancellationToken>? timeoutTokenObserver,
+        TimeProvider timeProvider)
     {
         CancellationTokenSource? timeoutSource = null;
         CancellationTokenSource? linkedSource = null;
@@ -1511,8 +1513,7 @@ public sealed class CompositeStep<TOut> : IStep<TOut>, IAsyncStep<TOut>, IWorkfl
                 return new StepExecutionCancellation(cancellationToken, null, null, null);
             }
 
-            timeoutSource = new CancellationTokenSource();
-            timeoutSource.CancelAfter(stepTimeout.Value);
+            timeoutSource = new CancellationTokenSource(stepTimeout.Value, timeProvider);
             timeoutTokenObserver?.Invoke(timeoutSource.Token);
             linkedSource = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeoutSource.Token);
 

@@ -301,19 +301,37 @@ public sealed class RunIfTapIfContractTests
     /// <summary>
     /// RunIfAsync の timeout が既存契約どおり失敗することを確認します。
     /// </summary>
-    [Fact(DisplayName = "RunIfAsync supports execution timeout", Skip = "CI 環境の timer / scheduling に依存して不安定になるため、timeout 検査の安定化まで保留します。")]
+    [Fact(DisplayName = "RunIfAsync supports execution timeout")]
     public async Task RunIfAsyncSupportsExecutionTimeout()
     {
+        RunIfTapIfState.Reset();
+        var timeProvider = new ManualTimeProvider();
+        bool followingStepRan = false;
         CompositeStep<ConditionalValue> step = CompositeStep
             .Define("Main")
             .Run("seed", input => new ConditionalValue("seed"))
-            .RunIfAsync<TimeoutRunIfStep, ConditionalValue>(current => true, current => new ConditionalValue("fallback"));
+            .RunIfAsync<TimeoutRunIfStep, ConditionalValue>(current => true, current => new ConditionalValue("fallback"))
+            .Run("after-timeout", current =>
+            {
+                followingStepRan = true;
+                return current;
+            });
 
-        WorkflowResult result = await step.ExecuteWorkflowAsync(
-            new WorkflowExecutionOptions { StepTimeout = TimeSpan.FromMilliseconds(30) }).WaitAsync(TimeSpan.FromSeconds(5));
+        Task<WorkflowResult> execution = step.ExecuteWorkflowAsync(new WorkflowExecutionOptions
+        {
+            StepTimeout = TimeSpan.FromMilliseconds(30),
+            TimeProvider = timeProvider,
+        });
+        await RunIfTapIfState.WaitForAsyncStartAsync(TimeSpan.FromSeconds(5));
+        timeProvider.Advance(TimeSpan.FromMilliseconds(30));
+        WorkflowResult result = await execution.WaitAsync(TimeSpan.FromSeconds(5));
 
         Assert.False(result.Succeeded);
         Assert.Equal(WorkflowErrorCodes.StepTimeout, result.ErrorCode);
+        Assert.False(followingStepRan);
+        ExecutionTraceStep traceStep = Assert.Single(result.Trace!.Steps.Where(
+            step => step.ErrorCode == WorkflowErrorCodes.StepTimeout));
+        Assert.Equal(WorkflowErrorCodes.StepTimeout, traceStep.ErrorCode);
     }
 
     /// <summary>
@@ -741,6 +759,7 @@ public sealed class RunIfTapIfContractTests
         /// <returns>到達しない戻り値。</returns>
         public async Task<ConditionalValue> ExecuteAsync(StepInput input, CancellationToken cancellationToken)
         {
+            RunIfTapIfState.MarkAsyncStarted();
             await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
 
             return new ConditionalValue("unreachable");
