@@ -1513,7 +1513,15 @@ public sealed class CompositeStep<TOut> : IStep<TOut>, IAsyncStep<TOut>, IWorkfl
                 return new StepExecutionCancellation(cancellationToken, null, null, null);
             }
 
-            timeoutSource = new CancellationTokenSource(stepTimeout.Value, timeProvider);
+            if (ReferenceEquals(timeProvider, TimeProvider.System))
+            {
+                timeoutSource = new CancellationTokenSource();
+                timeoutSource.CancelAfter(stepTimeout.Value);
+            }
+            else
+            {
+                timeoutSource = new CancellationTokenSource(stepTimeout.Value, timeProvider);
+            }
             timeoutTokenObserver?.Invoke(timeoutSource.Token);
             linkedSource = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeoutSource.Token);
 

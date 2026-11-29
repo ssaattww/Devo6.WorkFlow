@@ -1,3 +1,5 @@
+using Devo6.WorkFlow.Abstractions;
+
 namespace Devo6.WorkFlow.Tests;
 
 /// <summary>
@@ -131,5 +133,54 @@ internal sealed class ManualTimeProvider : TimeProvider
         {
             callback(state);
         }
+    }
+}
+
+
+/// <summary>
+/// 仮想時計の発火と Step の解放を区別する試験用の通知を保持します。
+/// </summary>
+internal sealed class StepTimeoutProbe
+{
+    private static readonly TimeSpan Watchdog = TimeSpan.FromSeconds(5);
+    private readonly TaskCompletionSource started = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private readonly TaskCompletionSource canceled = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private readonly TaskCompletionSource release = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private readonly TaskCompletionSource leavingStep = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    /// <summary>取消の登録を終えてから開始を知らせ、試験側の解放を待ちます。</summary>
+    /// <param name="cancellationToken">エンジンから渡された合成トークン。</param>
+    internal async Task WaitUntilReleasedAsync(CancellationToken cancellationToken)
+    {
+        using CancellationTokenRegistration registration = cancellationToken.Register(
+            () => canceled.TrySetResult());
+        started.SetResult();
+        await release.Task.ConfigureAwait(false);
+        leavingStep.SetResult();
+        cancellationToken.ThrowIfCancellationRequested();
+    }
+
+    /// <summary>取消が仮想時計から届いたことを確認し、Step を解放して結果を待ちます。</summary>
+    /// <param name="timeProvider">試験用の仮想時計。</param>
+    /// <param name="execution">実行中のワークフロー。</param>
+    /// <returns>ワークフローの実行結果。</returns>
+    internal async Task<WorkflowResult> AdvanceAndCompleteAsync(
+        ManualTimeProvider timeProvider,
+        Task<WorkflowResult> execution)
+    {
+        try
+        {
+            await started.Task.WaitAsync(Watchdog).ConfigureAwait(false);
+            timeProvider.Advance(TimeSpan.FromMilliseconds(30));
+            Assert.True(canceled.Task.IsCompletedSuccessfully, "The virtual timer did not notify the step token.");
+            Assert.False(leavingStep.Task.IsCompleted);
+        }
+        finally
+        {
+            release.TrySetResult();
+        }
+
+        await leavingStep.Task.WaitAsync(Watchdog).ConfigureAwait(false);
+        return await execution.WaitAsync(Watchdog).ConfigureAwait(false);
     }
 }

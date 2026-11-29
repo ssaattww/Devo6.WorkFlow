@@ -322,9 +322,7 @@ public sealed class RunIfTapIfContractTests
             StepTimeout = TimeSpan.FromMilliseconds(30),
             TimeProvider = timeProvider,
         });
-        await RunIfTapIfState.WaitForAsyncStartAsync(TimeSpan.FromSeconds(5));
-        timeProvider.Advance(TimeSpan.FromMilliseconds(30));
-        WorkflowResult result = await execution.WaitAsync(TimeSpan.FromSeconds(5));
+        WorkflowResult result = await RunIfTapIfState.TimeoutProbe.AdvanceAndCompleteAsync(timeProvider, execution);
 
         Assert.False(result.Succeeded);
         Assert.Equal(WorkflowErrorCodes.StepTimeout, result.ErrorCode);
@@ -759,8 +757,7 @@ public sealed class RunIfTapIfContractTests
         /// <returns>到達しない戻り値。</returns>
         public async Task<ConditionalValue> ExecuteAsync(StepInput input, CancellationToken cancellationToken)
         {
-            RunIfTapIfState.MarkAsyncStarted();
-            await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+            await RunIfTapIfState.TimeoutProbe.WaitUntilReleasedAsync(cancellationToken).ConfigureAwait(false);
 
             return new ConditionalValue("unreachable");
         }
@@ -835,6 +832,9 @@ public sealed class RunIfTapIfContractTests
     /// </summary>
     private static class RunIfTapIfState
     {
+        /// <summary>Timeout Step の開始、取消、解放を区別します。</summary>
+        internal static StepTimeoutProbe TimeoutProbe { get; private set; } = new();
+
         private static TaskCompletionSource asyncStarted = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
         /// <summary>
@@ -882,6 +882,7 @@ public sealed class RunIfTapIfContractTests
         /// </summary>
         public static void Reset()
         {
+            TimeoutProbe = new StepTimeoutProbe();
             SyncRunIfAttempts = 0;
             SameTypeRunIfAttempts = 0;
             TapIfAttempts = 0;

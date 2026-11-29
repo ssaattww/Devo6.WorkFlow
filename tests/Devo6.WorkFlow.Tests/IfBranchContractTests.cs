@@ -400,9 +400,7 @@ public sealed class IfBranchContractTests
             StepTimeout = TimeSpan.FromMilliseconds(30),
             TimeProvider = timeProvider,
         });
-        await IfBranchState.TimeoutBranchStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
-        timeProvider.Advance(TimeSpan.FromMilliseconds(30));
-        WorkflowResult result = await execution.WaitAsync(TimeSpan.FromSeconds(5));
+        WorkflowResult result = await IfBranchState.TimeoutProbe.AdvanceAndCompleteAsync(timeProvider, execution);
 
         Assert.False(result.Succeeded);
         Assert.Equal(WorkflowErrorCodes.StepTimeout, result.ErrorCode);
@@ -755,8 +753,7 @@ public sealed class IfBranchContractTests
         /// <returns>到達しない文字列。</returns>
         public async Task<string> ExecuteAsync(StepInput input, CancellationToken cancellationToken)
         {
-            IfBranchState.TimeoutBranchStarted.TrySetResult();
-            await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+            await IfBranchState.TimeoutProbe.WaitUntilReleasedAsync(cancellationToken).ConfigureAwait(false);
 
             return "unreachable";
         }
@@ -802,8 +799,8 @@ public sealed class IfBranchContractTests
         /// </summary>
         public static string? AfterValue { get; private set; }
 
-        /// <summary>Timeout branch Step が開始したことを通知します。</summary>
-        public static TaskCompletionSource TimeoutBranchStarted { get; private set; } = NewSignal();
+        /// <summary>Timeout branch Step の開始、取消、解放を区別します。</summary>
+        internal static StepTimeoutProbe TimeoutProbe { get; private set; } = new();
 
         /// <summary>
         /// 観測状態を初期値へ戻します。
@@ -817,13 +814,8 @@ public sealed class IfBranchContractTests
             RetryAttempts = 0;
             ConditionAttempts = 0;
             AfterValue = null;
-            TimeoutBranchStarted = NewSignal();
+            TimeoutProbe = new StepTimeoutProbe();
         }
-
-        /// <summary>Creates a fresh asynchronous start notification.</summary>
-        /// <returns>A notification source that runs continuations asynchronously.</returns>
-        private static TaskCompletionSource NewSignal() =>
-            new(TaskCreationOptions.RunContinuationsAsynchronously);
 
         /// <summary>
         /// then branch Step の実行回数を増やします。

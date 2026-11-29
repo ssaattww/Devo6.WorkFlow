@@ -92,14 +92,13 @@ public sealed class LambdaStepContractTests
     {
         LambdaStepState.Reset();
         var timeProvider = new ManualTimeProvider();
-        var stepStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var timeoutProbe = new StepTimeoutProbe();
         CompositeStep<string> step = CompositeStep
             .Define("Main")
             .RunAsync("wait-lambda", async (input, cancellationToken) =>
             {
                 LambdaStepState.RecordToken(cancellationToken.CanBeCanceled);
-                stepStarted.TrySetResult();
-                await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+                await timeoutProbe.WaitUntilReleasedAsync(cancellationToken).ConfigureAwait(false);
 
                 return "unreachable";
             })
@@ -116,9 +115,7 @@ public sealed class LambdaStepContractTests
         };
 
         Task<WorkflowResult> execution = step.ExecuteWorkflowAsync(options);
-        await stepStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
-        timeProvider.Advance(TimeSpan.FromMilliseconds(30));
-        WorkflowResult result = await execution.WaitAsync(TimeSpan.FromSeconds(5));
+        WorkflowResult result = await timeoutProbe.AdvanceAndCompleteAsync(timeProvider, execution);
 
         Assert.False(result.Succeeded);
         Assert.Equal(WorkflowErrorCodes.StepTimeout, result.ErrorCode);
