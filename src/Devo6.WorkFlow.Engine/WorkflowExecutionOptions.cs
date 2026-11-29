@@ -56,6 +56,11 @@ public sealed class WorkflowExecutionOptions
     internal Action<CancellationToken>? StepTimeoutTokenObserver { get; set; }
 
     /// <summary>
+    /// Step timeout timer の内部実行に使う時計。通常はシステム時計を使います。
+    /// </summary>
+    internal TimeProvider TimeProvider { get; init; } = TimeProvider.System;
+
+    /// <summary>
     /// 登録済み Step の cancellation 検査後、実行デリゲートを呼ぶ直前に呼び出すテスト用 callback。
     /// </summary>
     internal Action? BeforeStepRegistrationExecutionObserver { get; set; }
@@ -95,6 +100,7 @@ public sealed class WorkflowExecutionOptions
             StepConfigs = StepConfigs,
             StepTimeout = StepTimeout,
             StepTimeoutTokenObserver = StepTimeoutTokenObserver,
+            TimeProvider = TimeProvider,
             BeforeStepRegistrationExecutionObserver = BeforeStepRegistrationExecutionObserver,
             CancellationPolicy = cancellationPolicy,
         };
@@ -116,6 +122,7 @@ public sealed class WorkflowExecutionOptions
             StandardConfig = standardConfig,
             StepTimeout = StepTimeout,
             StepTimeoutTokenObserver = StepTimeoutTokenObserver,
+            TimeProvider = TimeProvider,
             BeforeStepRegistrationExecutionObserver = BeforeStepRegistrationExecutionObserver,
             CancellationPolicy = CancellationPolicy,
         };
@@ -137,6 +144,7 @@ public sealed class WorkflowExecutionOptions
             StepConfigs = stepConfigs.ToArray(),
             StepTimeout = StepTimeout,
             StepTimeoutTokenObserver = StepTimeoutTokenObserver,
+            TimeProvider = TimeProvider,
             BeforeStepRegistrationExecutionObserver = BeforeStepRegistrationExecutionObserver,
             CancellationPolicy = CancellationPolicy,
         };
