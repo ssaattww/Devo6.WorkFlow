@@ -18,7 +18,7 @@ NuGet ツールとして導入した利用者が、配布 CLI に同梱された
 | 4 | 4. 一時ファイルへ全書込み | 出力先と同じディレクトリに一時ファイルを作り、全内容を書き終えて閉じる。 | 一時ファイルの作成、書込み、終了処理に失敗 |
 | 5 | 5. 非上書きで確定 | 完全に書き終えた内容を、既存名を置換せず `engine.yaml` として確定する。 | 既存名との競合、または確定処理の失敗 |
 | 6 | 6. `engine.yaml` | 配布物の既定 YAML と同じ完全な内容を持つ、利用者側の engine 設定ファイル。 | — |
-| 7 | 7. `engine run --engine-config` | 利用者が後で既存 CLI の `run` に設定 path を明示して実行する。設定の読込み・適用は [既存の `Program.ApplyEngineConfigToExecutionOptions`](https://github.com/ssaattww/Devo6.WorkFlow/blob/65a08930ab8b0b1d2286b27c1d1c8a8fe974fee9/src/Devo6.WorkFlow.Cli/Program.cs#L264) が担う。 | — |
+| 7 | 7. `engine run --engine-config` | 利用者が後で既存 CLI の `run` に設定 path を明示して実行する。設定の読込み・適用は [既存の `Program.ApplyEngineConfigToExecutionOptions`](https://github.com/ssaattww/Devo6.WorkFlow/blob/65a08930ab8b0b1d2286b27c1d1c8a8fe974fee9/src/Devo6.WorkFlow.Cli/Program.cs#L264) が担う。同じ Entry で設定を比較する例は T-10 に示す。 | — |
 | 8 | 8. 失敗を診断して回収 | 失敗を診断する。失敗を捕捉して処理を継続できる場合、この実行が作成した一時ファイルだけを回収する。 | — |
 
 ### 2.1 通し例
@@ -86,6 +86,22 @@ Retry:
 ```
 
 比較用の `engine.yaml` は `Logging.Console.Enabled` だけを `false` にする。
+
+T-10 では、固定文字列を返す1つの Step だけで構成し、ファイルやネットワークに副作用を起こさない `main.csx` を使う。
+
+```csx
+using Devo6.WorkFlow.Abstractions;
+using Devo6.WorkFlow.Engine;
+
+public sealed class MainStep : IStep<string>
+{
+    public string Execute(StepInput input) => "main";
+}
+
+var Main = CompositeStep.Define("Main")
+    .Run<MainStep, string>()
+        .StoreAs();
+```
 
 | 設定・意味 | 適用条件 | 実効値 |
 | --- | --- | --- |
