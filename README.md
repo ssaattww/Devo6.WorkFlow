@@ -64,6 +64,43 @@ dotnet tool install --global Devo6.WorkFlow.Cli
 dotnet add package Devo6.WorkFlow.Engine
 ```
 
+### .NET 10 で試す
+
+空のフォルダで `dotnet --version` が `10.0.x` と表示されることを確認します。以下は NuGet.org の公開版 `0.2.8-pre` を使う例です。
+
+**CLI でワークフローを実行する**
+
+[最小例](#最小例) の `main.csx` と `appsettings.yaml` をこのフォルダに保存し、`input.txt` に `hello` と書きます。
+この版の CLI は .NET 8 向けなので、.NET 10 だけの環境でも起動できるように `--allow-roll-forward` を付けます。
+
+```bash
+dotnet new tool-manifest
+dotnet tool install Devo6.WorkFlow.Cli --version 0.2.8-pre --allow-roll-forward
+dotnet tool run engine -- validate main.csx --workflow-config appsettings.yaml
+dotnet tool run engine -- run main.csx --workflow-config appsettings.yaml
+```
+
+検証に成功すると `Validation succeeded.` が表示され、実行後の `output.txt` には `HELLO` が入ります。
+
+**C# プロジェクトから Engine を参照する**
+
+CLI を使わずに公開 API を試す場合は、次のコマンドでコンソールアプリを作ります。
+
+```bash
+dotnet new console -n Demo -f net10.0
+dotnet package add Devo6.WorkFlow.Engine --version 0.2.8-pre --project Demo
+```
+
+`Demo/Program.cs` を次の内容に置き換えます。
+
+```csharp
+using Devo6.WorkFlow.Engine;
+
+Console.WriteLine(typeof(CompositeStep).FullName);
+```
+
+`dotnet run --project Demo` で `Devo6.WorkFlow.Engine.CompositeStep` と表示されれば、参照できています。
+
 ## 複数フォルダの例
 
 `samples/multi-folder-composite/main.csx` は、参照用 NuGet パッケージを `#r "nuget: Devo6.WorkFlow.Engine, 0.1.0"`、YAML 解析器を `#r "nuget: YamlDotNet, 16.3.0"` で参照し、別フォルダにある Step を `#load` します。内側 `CompositeStep` は YAML 前付け付き文書を読み込み、付加情報と本文の分離、本文整形、統計作成、保存内容作成を担当します。外側 `CompositeStep` は内側の結果を受け取り、保存 Step を呼びます。
