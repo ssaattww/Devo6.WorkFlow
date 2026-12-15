@@ -71,7 +71,7 @@ dotnet pack src/Devo6.WorkFlow.Engine -c Release --no-build -o ./artifacts \
 [実装時点（`6bfe55e6`）の3ファイル](https://github.com/ssaattww/Devo6.WorkFlow/compare/6e64a798a006d824b6ebefcc2ebf41a3caae6f58...6bfe55e6a64e96245775aa64d92e48879441f36d)を点検し、必須の修正指摘は0件だった。
 旧ジョブの失敗箇所と生成品を照合し、認証と公開処理に変更がないことを確認した。
 実装担当は上記4組を実際の .NET SDK で検証した。各組の HTTP キャッシュも分けて再検査し、
-4組とも成功した。点検担当はスクリプトの構文を確認し、失敗時に一時ファイルが残らないことを12通り試した。
+4組とも成功した。点検担当はスクリプトの構文を確認し、模擬コマンドで12通りの失敗を起こし、後続処理に進まず片付け処理が呼ばれることを確認した。
 
 [実装時点の自動検査](https://github.com/ssaattww/Devo6.WorkFlow/actions/runs/49654745761)は
 .NET 8 で356件、.NET 10 で491件が成功し、失敗・除外はなかった。
