@@ -153,24 +153,33 @@ jobs:
       - name: Verify tool install
         shell: bash
         run: |
-          toolpath=$(mktemp -d)
-          dotnet tool install \
-            --tool-path "$toolpath" \
-            Devo6.WorkFlow.Cli \
-            --add-source ./artifacts \
-            --version "${{ steps.version.outputs.package_version }}"
-          "$toolpath/engine"
-          rm -rf "$toolpath"
+          checkdir=$(mktemp -d)
+          trap 'rm -rf "$checkdir"' EXIT
+          for framework in net8.0 net10.0; do
+            toolpath="$checkdir/$framework"
+            NUGET_PACKAGES="$toolpath/packages" dotnet tool install \
+              --tool-path "$toolpath" \
+              Devo6.WorkFlow.Cli \
+              --source ./artifacts \
+              --framework "$framework" \
+              --version "${{ steps.version.outputs.package_version }}"
+            "$toolpath/engine"
+          done
 
       - name: Verify reference package install
         shell: bash
         run: |
-          projectpath=$(mktemp -d)
-          dotnet new classlib --framework net8.0 --output "$projectpath"
-          dotnet add "$projectpath" package Devo6.WorkFlow.Engine \
-            --source ./artifacts \
-            --version "${{ steps.version.outputs.package_version }}"
-          cat > "$projectpath/Class1.cs" <<'CS'
+          checkdir=$(mktemp -d)
+          trap 'rm -rf "$checkdir"' EXIT
+          for framework in net8.0 net10.0; do
+            projectpath="$checkdir/$framework"
+            dotnet new classlib --framework "$framework" --output "$projectpath" --no-restore
+            dotnet add "$projectpath" package Devo6.WorkFlow.Engine \
+              --version "[${{ steps.version.outputs.package_version }}]" --no-restore
+            dotnet restore "$projectpath" \
+              --configfile .github/verify-reference-package.config \
+              --packages "$checkdir/packages/$framework"
+            cat > "$projectpath/Class1.cs" <<'CS'
           using System;
           using Devo6.WorkFlow.Abstractions;
           using Devo6.WorkFlow.Engine;
@@ -184,8 +193,8 @@ jobs:
               public Type AbstractionsType { get; } = typeof(IStep<>);
           }
           CS
-          dotnet build "$projectpath" --configuration Release
-          rm -rf "$projectpath"
+            dotnet build "$projectpath" --configuration Release --no-restore
+          done
 
       - name: Validate NuGet API key
         if: ${{ env.NUGET_API_KEY == '' }}
