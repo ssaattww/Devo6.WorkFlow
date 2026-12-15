@@ -9,12 +9,12 @@ using YamlDotNet.RepresentationModel;
 namespace Devo6.WorkFlow.Cli;
 
 /// <summary>
-/// .csx workflow の実行と validation を行う command-line entry point を提供します。
+/// エンジン設定の生成、ワークフローの実行と検証を行います。
 /// </summary>
 public static class Program
 {
     /// <summary>
-    /// ヘルプ表示で参照するエンジン既定 YAML の相対パス。
+    /// ヘルプ表示と設定の初期生成で参照する既定 YAML の相対パス。
     /// </summary>
     private const string EngineDefaultsRelativePath = "config/engine.defaults.yaml";
 
@@ -50,6 +50,11 @@ public static class Program
             PrintHelp();
 
             return 0;
+        }
+
+        if (args[0] == "init")
+        {
+            return EngineConfigInitializer.Run(args, GetEngineDefaultsPath(), Console.Error);
         }
 
         if (!TryParse(args, out CliCommand command, out string errorMessage))
@@ -228,6 +233,7 @@ public static class Program
     private static void PrintHelp()
     {
         Console.WriteLine("Devo6.WorkFlow CLI");
+        Console.WriteLine(EngineConfigInitializer.Usage);
         Console.WriteLine("Usage: engine run|validate <entry.csx|entry.cs> [--entry Name] [--workflow-config path] [--workflow-set key=value] [--wset key=value] [--engine-config path] [--engine-set key=value] [--eset key=value] [--allow-nuget PackageId,Version] [--locked]");
         Console.WriteLine($"Engine defaults: {GetEngineDefaultsPath()}");
     }
