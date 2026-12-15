@@ -269,6 +269,26 @@ var Main = CompositeStep.Define("Main")
 
 分岐の中でも `Run`、`RunIf`、`TapIf`、`If`、`Switch`、`Produce`、`StoreAs`、`Discard` を使えます。選ばれなかった分岐の Step は実行されず、実行記録にも分岐内 Step としては出ません。
 
+## エンジン設定の初期生成
+
+ログ出力などの既定値を変えたいときは、作業フォルダで `engine init` を実行します。CLI に同梱された `config/engine.defaults.yaml` と同じ内容の `engine.yaml` ができます。ワークフローは起動しません。
+
+```bash
+engine init
+# engine.yaml を編集してから、同じフォルダの main.csx を実行
+engine run ./main.csx --engine-config ./engine.yaml
+```
+
+別の場所に生成するには `engine init --directory ./workflow` のように、既存のフォルダを指定します。`--directory` は現在の作業フォルダ、`--engine-config` は Entry のあるフォルダを基準にします。生成した設定は自動では読み込まれません。
+
+既存の `engine.yaml` は上書きしません。生成先ではハードリンクを作成できる必要があります。
+
+| `engine init` の終了コード | 意味 |
+| --- | --- |
+| 0 | 設定を生成しました。 |
+| 1 | 同名のファイル、リンク、フォルダがあるか、読込み・書込みなどに失敗しました。 |
+| 2 | 引数が不正です。 |
+
 ## 実行と検証
 
 既定の Entry 名は `Main` です。
