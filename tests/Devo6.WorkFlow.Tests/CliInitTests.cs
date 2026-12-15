@@ -1,12 +1,14 @@
 using Devo6.WorkFlow.Cli;
 using System.Diagnostics;
+using Xunit.Abstractions;
 
 namespace Devo6.WorkFlow.Tests;
 
 /// <summary>
 /// 利用者の作業ディレクトリから初期化コマンドを実行し、生成結果と既存ファイルの保護を確認します。
 /// </summary>
-public sealed class CliInitTests : IDisposable
+/// <param name="log">試験の前提を満たさない環境で、その理由を記録します。</param>
+public sealed class CliInitTests(ITestOutputHelper log) : IDisposable
 {
     private readonly string root = Directory.CreateTempSubdirectory("devo6-init-").FullName;
     private readonly string defaults = Path.Combine(AppContext.BaseDirectory, "config", "engine.defaults.yaml");
@@ -115,13 +117,15 @@ public sealed class CliInitTests : IDisposable
             File.WriteAllText(target, "original");
         }
 
+        const int privilegeNotHeld = unchecked((int)0x80070522);
         try
         {
             File.CreateSymbolicLink(output, target);
         }
-        catch (UnauthorizedAccessException) when (OperatingSystem.IsWindows())
+        catch (Exception ex) when (OperatingSystem.IsWindows()
+            && ex is UnauthorizedAccessException or IOException { HResult: privilegeNotHeld })
         {
-            // Windows では開発者モードまたはリンク作成権限が必要です。
+            log.WriteLine("Windows で試験用リンクの作成権限がないため、このケースは未検証です。");
             return;
         }
 
