@@ -87,16 +87,18 @@ public sealed class LambdaStepContractTests
     /// <summary>
     /// async lambda が合成済み cancellation token を受け取り、timeout で失敗することを確認します。
     /// </summary>
-    [Fact(DisplayName = "async lambda step receives cancellation token and returns timeout", Skip = "CI 環境の timer / scheduling に依存して不安定になるため、timeout 検査の安定化まで保留します。")]
+    [Fact(DisplayName = "async lambda step receives cancellation token and returns timeout")]
     public async Task LambdaStepAsyncReceivesCancellationTokenAndReturnsTimeout()
     {
         LambdaStepState.Reset();
+        var timeProvider = new ManualTimeProvider();
+        var timeoutProbe = new StepTimeoutProbe();
         CompositeStep<string> step = CompositeStep
             .Define("Main")
             .RunAsync("wait-lambda", async (input, cancellationToken) =>
             {
                 LambdaStepState.RecordToken(cancellationToken.CanBeCanceled);
-                await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+                await timeoutProbe.WaitUntilReleasedAsync(cancellationToken).ConfigureAwait(false);
 
                 return "unreachable";
             })
@@ -109,9 +111,11 @@ public sealed class LambdaStepContractTests
         var options = new WorkflowExecutionOptions
         {
             StepTimeout = TimeSpan.FromMilliseconds(30),
+            TimeProvider = timeProvider,
         };
 
-        WorkflowResult result = await step.ExecuteWorkflowAsync(options).WaitAsync(TimeSpan.FromSeconds(5));
+        Task<WorkflowResult> execution = step.ExecuteWorkflowAsync(options);
+        WorkflowResult result = await timeoutProbe.AdvanceAndCompleteAsync(timeProvider, execution);
 
         Assert.False(result.Succeeded);
         Assert.Equal(WorkflowErrorCodes.StepTimeout, result.ErrorCode);

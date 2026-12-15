@@ -375,9 +375,12 @@ public sealed class IfBranchContractTests
     /// <summary>
     /// selected branch 内の timeout が既存契約どおり効くことを確認します。
     /// </summary>
-    [Fact(DisplayName = "Selected branch steps keep timeout behavior", Skip = "CI 環境の timer / scheduling に依存して不安定になるため、timeout 検査の安定化まで保留します。")]
+    [Fact(DisplayName = "Selected branch steps keep timeout behavior")]
     public async Task SelectedBranchStepsKeepTimeoutBehavior()
     {
+        IfBranchState.Reset();
+        var timeProvider = new ManualTimeProvider();
+        bool followingStepRan = false;
         CompositeStep<string> step = CompositeStep
             .Define("Main")
             .Run("seed", input => new BranchValue("seed"))
@@ -385,15 +388,24 @@ public sealed class IfBranchContractTests
                 "timeout-if",
                 current => true,
                 thenBranch => thenBranch.RunAsync<TimeoutBranchStep, string>(),
-                elseBranch => elseBranch.Run<ElseStep, string>());
+                elseBranch => elseBranch.Run<ElseStep, string>())
+            .Run("after-timeout", value =>
+            {
+                followingStepRan = true;
+                return value;
+            });
 
-        WorkflowResult result = await step.ExecuteWorkflowAsync(new WorkflowExecutionOptions
+        Task<WorkflowResult> execution = step.ExecuteWorkflowAsync(new WorkflowExecutionOptions
         {
             StepTimeout = TimeSpan.FromMilliseconds(30),
-        }).WaitAsync(TimeSpan.FromSeconds(5));
+            TimeProvider = timeProvider,
+        });
+        WorkflowResult result = await IfBranchState.TimeoutProbe.AdvanceAndCompleteAsync(timeProvider, execution);
 
         Assert.False(result.Succeeded);
         Assert.Equal(WorkflowErrorCodes.StepTimeout, result.ErrorCode);
+        Assert.False(followingStepRan);
+        Assert.Equal(0, IfBranchState.ElseAttempts);
         Assert.Contains(result.Trace!.Steps, traceStep => traceStep.StepName == nameof(TimeoutBranchStep)
             && traceStep.ErrorCode == WorkflowErrorCodes.StepTimeout);
     }
@@ -741,7 +753,7 @@ public sealed class IfBranchContractTests
         /// <returns>到達しない文字列。</returns>
         public async Task<string> ExecuteAsync(StepInput input, CancellationToken cancellationToken)
         {
-            await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+            await IfBranchState.TimeoutProbe.WaitUntilReleasedAsync(cancellationToken).ConfigureAwait(false);
 
             return "unreachable";
         }
@@ -787,6 +799,9 @@ public sealed class IfBranchContractTests
         /// </summary>
         public static string? AfterValue { get; private set; }
 
+        /// <summary>Timeout branch Step の開始、取消、解放を区別します。</summary>
+        internal static StepTimeoutProbe TimeoutProbe { get; private set; } = new();
+
         /// <summary>
         /// 観測状態を初期値へ戻します。
         /// </summary>
@@ -799,6 +814,7 @@ public sealed class IfBranchContractTests
             RetryAttempts = 0;
             ConditionAttempts = 0;
             AfterValue = null;
+            TimeoutProbe = new StepTimeoutProbe();
         }
 
         /// <summary>
