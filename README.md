@@ -432,7 +432,7 @@ var DeployBuild = CompositeStep.Define("Build", namespaceName: "Deploy")
 
 入口の `.csx` とローカル `#load` は絶対パスでも指定できます。`--workflow-config` と `--engine-config` の相対パスは、入口を絶対パスで指定した場合も、その入口のディレクトリが基準です。`EngineArguments.EntryPath` には解決済みの入口パスが入ります。
 
-アセンブリ、ファイル、NuGet は、次のように `#r` で参照します。NuGet パッケージには固定バージョンを指定します。
+次は `#r` の書式例です。アセンブリ名とファイルは、ホストで明示的に許可した参照を指定します。NuGet パッケージには固定バージョンを指定します。
 
 ```csharp
 #r "System.Text.Json"
