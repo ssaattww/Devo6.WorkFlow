@@ -1,7 +1,7 @@
 #:property OutputType=Library
 #:property TargetFramework=net10.0
 #:property PublishAot=false
-#:package Devo6.WorkFlow.Engine@[0.2.16-pre]
+#:package Devo6.WorkFlow.Engine@[0.3.0]
 #:include Greeting.cs
 
 using Devo6.WorkFlow.Abstractions;
