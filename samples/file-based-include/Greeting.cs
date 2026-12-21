@@ -1,7 +1,7 @@
 #:property OutputType=Library
 #:property TargetFramework=net10.0
 #:property PublishAot=false
-#:package Devo6.WorkFlow.Engine@[0.1.0]
+#:package Devo6.WorkFlow.Engine@[0.3.0]
 
 using Devo6.WorkFlow.Abstractions;
 using Devo6.WorkFlow.Engine;
@@ -17,10 +17,18 @@ public sealed class GreetingWorkflow : IWorkflowEntryProvider
     /// <returns>挨拶を結果として返す子フローです。</returns>
     internal static CompositeStep<string> Define() =>
         CompositeStep.Define("Greeting")
-            .Run("CreateMessage", _ => "hello from file-based workflow")
+            .Run("CreateMessage", input => input.Context.Get<GreetingSettings>().Message)
+            .WithConfig<GreetingSettings>()
             .Run("ShowMessage", message =>
             {
                 System.Console.WriteLine(message);
                 return message;
             });
+}
+
+/// <summary>親と子が共有する実行時の設定です。</summary>
+public sealed class GreetingSettings
+{
+    /// <summary>子フローが表示し、親へ返す挨拶を取得または設定します。</summary>
+    public string Message { get; set; } = "";
 }

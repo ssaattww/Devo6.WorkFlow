@@ -1,7 +1,7 @@
 #:property OutputType=Library
 #:property TargetFramework=net10.0
 #:property PublishAot=false
-#:package Devo6.WorkFlow.Engine@[0.1.0]
+#:package Devo6.WorkFlow.Engine@[0.3.0]
 #:include Greeting.cs
 
 using Devo6.WorkFlow.Abstractions;
@@ -17,6 +17,7 @@ public sealed class MainWorkflow : IWorkflowEntryProvider
         CompositeStep<string> greeting = GreetingWorkflow.Define();
         return CompositeStep.Define("Main")
             .RunAsync("RunGreeting", greeting.ExecuteAsync)
+            .WithConfig<GreetingSettings>()
             .Run("ShowResult", message =>
             {
                 System.Console.WriteLine($"Main received: {message}");

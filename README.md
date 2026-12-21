@@ -13,12 +13,12 @@
 
 ---
 
-`Devo6.WorkFlow` は、C# でワークフローを定義して実行するエンジンです。従来の `.csx` に加え、.NET 10 のファイルベースの `.cs` でも Step と実行入口を定義できます。実行時の設定は YAML で渡します。
+`Devo6.WorkFlow` は、C# でワークフローを定義して実行するエンジンです。.NET 10 では、ファイルベースの `.cs` に Step と実行入口を定義します。実行時の設定は YAML で渡します。
 
 Step は `IStep<TOut>` または `IAsyncStep<TOut>` を実装します。Step 間の値は `Produce` や `StoreAs` で明示的に渡し、Step は必要な値を `StepInput` から取得します。Step の設定は、対象 Step の実行直前に `StepContext` に登録されます。
 
-- **`.cs` で始める**：[親フローと子フローを実行する例](#ファイルベースのワークフローを複数ファイルに分ける)
-- **公開版の CLI を試す**：[.NET 10 で公開版を試す](#net-10-で公開版を試す)
+- **.NET 10 で始める**：[YAML を使って親フローと子フローを実行する](#net-10-で-yaml-設定を読むファイルベースのフローを実行する)
+- **既存の `.csx` を使う**：[複数フォルダのサンプル](samples/multi-folder-composite/README.md)
 - **実行条件を確認する**：[制約](#制約)
 
 ## 必要な環境
@@ -42,12 +42,7 @@ CLI ツールを別の端末で使う場合は、配置先ディレクトリを�
 dotnet tool install --global Devo6.WorkFlow.Cli --add-source ./artifacts/packages
 ```
 
-導入後は `engine` コマンドを使います。
-
-```bash
-engine run main.csx --workflow-config appsettings.yaml
-engine validate main.csx --workflow-config appsettings.yaml
-```
+導入後は `engine` コマンドを使います。実行方法は[.NET 10 のサンプル](#net-10-で-yaml-設定を読むファイルベースのフローを実行する)を参照してください。
 
 更新する場合は同じパッケージ参照元を指定します。
 
@@ -68,78 +63,46 @@ dotnet tool install --global Devo6.WorkFlow.Cli
 dotnet add package Devo6.WorkFlow.Engine
 ```
 
-### .NET 10 で公開版を試す
+## .NET 10 で YAML 設定を読むファイルベースのフローを実行する
 
-.NET 10 SDK を使います。以下では NuGet.org のプレリリース版 `0.2.16-pre` を導入します。
+[サンプル](samples/file-based-include/)では、親の [`flow.cs`](samples/file-based-include/flow.cs) が `#:include Greeting.cs` で[子フロー](samples/file-based-include/Greeting.cs)を読み込みます。親から子を呼ぶときも子だけを起動するときも、同じ [`appsettings.yaml`](samples/file-based-include/appsettings.yaml) を使います。
 
-ファイルベースの `.cs` で新しく始める場合は、[親フローと子フローをそれぞれ実行する例](#ファイルベースのワークフローを複数ファイルに分ける)へ進んでください。親から子を呼ぶ場合も、子だけを起動する場合も `engine run` を使います。
-
-**CLI で既存形式の `.csx` を実行する**
-
-空のフォルダに [最小例](#最小例) の `main.csx` と `appsettings.yaml` を保存し、`input.txt` に `hello` と書きます。同じフォルダで次を実行します。
-
-```bash
-dotnet new tool-manifest
-dotnet tool install Devo6.WorkFlow.Cli --version 0.2.16-pre
-dotnet tool run engine -- validate main.csx --workflow-config appsettings.yaml
-dotnet tool run engine -- run main.csx --workflow-config appsettings.yaml
+```yaml
+Message: hello from YAML
 ```
 
-検証に成功すると `Validation succeeded.` が表示されます。実行後の `output.txt` には `HELLO` が入ります。
-
-**C# プロジェクトから Engine を参照する**
-
-アプリから公開 API を使う場合は、コンソールプロジェクトに参照用パッケージを追加します。
-
-```bash
-dotnet new console -n Demo -f net10.0
-dotnet package add Devo6.WorkFlow.Engine --version 0.2.16-pre --project Demo/Demo.csproj
-```
-
-`Demo/Program.cs` を次の内容に置き換えます。
-
-```csharp
-using Devo6.WorkFlow.Engine;
-
-Console.WriteLine(typeof(CompositeStep).FullName);
-```
-
-`dotnet run --project Demo/Demo.csproj` でサンプルの C# プロジェクトを実行します。`Devo6.WorkFlow.Engine.CompositeStep` と表示されれば、参照できています。
-
-## ファイルベースのワークフローを複数ファイルに分ける
-
-[サンプル](samples/file-based-include/)は、親フロー [`flow.cs`](samples/file-based-include/flow.cs) と、挨拶を作って表示する子フロー [`Greeting.cs`](samples/file-based-include/Greeting.cs) に分かれています。親は次の1行で子の定義を読み込み、子フローの結果を受け取ります。同じ `Greeting.cs` を直接指定すると、子フローだけを実行できます。
-
-```csharp
-#:include Greeting.cs
-```
-
-3つ以上のファイルに分ける場合も、含めるファイルを入口に1行ずつ並べます。子を単独で起動する場合は、親と同じ `#:property` と `#:package` の行を子にも書きます。
-
-### サンプルを動かす
-
-[ファイルベースの制約](#ファイルベースの制約)にある SDK を用意し、リポジトリ直下で次のコマンドを実行します。サンプルは、親ディレクトリのビルド設定から切り離すため、一時ディレクトリへコピーします。
+[対象 SDK](#ファイルベースの制約) を用意し、リポジトリ直下から次を実行します。一時フォルダにコピーして、リポジトリのビルド設定と分けます。サンプルが参照する Engine と同じ版の CLI を導入します。
 
 ```bash
 sample=$(mktemp -d)
 cp -R samples/file-based-include/. "$sample/"
-mkdir -p "$sample/packages"
-dotnet pack src/Devo6.WorkFlow.Engine/Devo6.WorkFlow.Engine.csproj -c Release -o "$sample/packages"
-dotnet pack src/Devo6.WorkFlow.Cli/Devo6.WorkFlow.Cli.csproj -c Release -o "$sample/packages"
-dotnet tool install Devo6.WorkFlow.Cli --version 0.1.0 --framework net10.0 \
-  --tool-path "$sample/tool" --source "$sample/packages"
 cd "$sample"
-./tool/engine validate flow.cs
-./tool/engine run flow.cs
-./tool/engine validate Greeting.cs --entry Greeting
-./tool/engine run Greeting.cs --entry Greeting
+dotnet tool install Devo6.WorkFlow.Cli --version 0.3.0 --framework net10.0 --tool-path ./tool
 ```
 
-`validate` で実行前に定義を検証し、`run` で処理を実行します。親を `run` すると、子が `hello from file-based workflow` を表示した後、親が `Main received: hello from file-based workflow` を表示します。子を直接 `run` すると、最初の1行だけを表示します。
+**親から子を呼ぶ**
 
-この例の `0.1.0` は、このリポジトリから作成するローカルパッケージの版です。
+```bash
+./tool/engine validate flow.cs --workflow-config appsettings.yaml
+./tool/engine run flow.cs --workflow-config appsettings.yaml
+```
 
-## 複数フォルダの例
+子が `hello from YAML` を表示し、親が `Main received: hello from YAML` を表示します。
+
+**子だけを呼ぶ**
+
+```bash
+./tool/engine validate Greeting.cs --entry Greeting --workflow-config appsettings.yaml
+./tool/engine run Greeting.cs --entry Greeting --workflow-config appsettings.yaml
+```
+
+子の挨拶だけを表示します。たとえば YAML の `Message` を `こんにちは` に書き換えると、どちらの起動方法でも子の挨拶が `こんにちは` に変わります。選んだ入口の `WithConfig<GreetingSettings>()` が設定の型を指定し、子は `input.Context.Get<GreetingSettings>().Message` を読みます。
+
+## 既存の `.csx` の参考例
+
+以下の `engine` コマンドは、[導入](#導入)の手順で CLI をグローバルに導入してから実行します。
+
+### 複数フォルダに分ける
 
 `samples/multi-folder-composite/main.csx` は、参照用 NuGet パッケージを `#r "nuget: Devo6.WorkFlow.Engine, 0.1.0"`、YAML 解析器を `#r "nuget: YamlDotNet, 16.3.0"` で参照し、別フォルダにある Step を `#load` します。内側 `CompositeStep` は YAML 前付け付き文書を読み込み、付加情報と本文の分離、本文整形、統計作成、保存内容作成を担当します。外側 `CompositeStep` は内側の結果を受け取り、保存 Step を呼びます。
 
@@ -180,9 +143,9 @@ engine run "$ENTRY" --workflow-config appsettings.yaml --engine-config engine.ya
 
 設定とログ出力は[複数フォルダのサンプル取説](samples/multi-folder-composite/README.md)を参照してください。標準出力には `Entry started`、`Loading source text from input/source.txt`、`Building report with heading Composite sample report`、`Saving report text to output/result.txt`、`Entry succeeded` などが出るため、処理の進捗表示として確認できます。`--wset` でワークフロー設定、`--eset` でエンジン設定を上書きできます。
 
-この例は、通常の NuGet 設定で `Devo6.WorkFlow.Engine` 0.1.0 と `YamlDotNet` 16.3.0 を取得します。通常の依存関係の解決を示す例です。依存先を固定する方法は[読み込みと NuGet の制約](#読み込みと-nuget-の制約)を参照してください。
+この例は、通常の NuGet 設定で `Devo6.WorkFlow.Engine` 0.1.0 と `YamlDotNet` 16.3.0 を取得します。通常の依存関係の解決を示す例です。依存先を固定する方法は[NuGet の依存関係を固定する](#nuget-の依存関係を固定する)を参照してください。
 
-## 最小例
+### Step ごとに設定を割り当てる
 
 `main.csx`:
 
@@ -346,17 +309,17 @@ var Main = CompositeStep.Define("Main")
 
 ## エンジン設定の初期生成
 
-ログ出力などの既定値を変えたいときは、作業フォルダで `engine init` を実行します。CLI に同梱された `config/engine.defaults.yaml` と同じ内容の `engine.yaml` を生成します。
+ログ出力などの既定値を変えたいときは、[.NET 10 のサンプル](#net-10-で-yaml-設定を読むファイルベースのフローを実行する)をコピーして CLI を導入したフォルダで、次を実行します。`init` は CLI に同梱された `config/engine.defaults.yaml` と同じ内容の `engine.yaml` を生成します。フローの実行は `run` が担当します。
 
 ```bash
-engine init
-# engine.yaml を編集してから、同じフォルダの main.csx を実行
-engine run ./main.csx --engine-config ./engine.yaml
+./tool/engine init
+# engine.yaml を編集してから、同じフォルダの親フローを実行
+./tool/engine run ./flow.cs --workflow-config appsettings.yaml --engine-config ./engine.yaml
 ```
 
-別の場所に生成するには `engine init --directory ./workflow` のように、既存のフォルダを指定します。`--directory` は現在の作業フォルダ、`--engine-config` は Entry のあるフォルダを基準にします。実行時は、生成したファイルを `--engine-config` に明示します。
+別の場所に生成するには `./tool/engine init --directory ./workflow` のように指定します。`--directory` は現在の作業フォルダを基準にします。生成先は、ハードリンクに対応した既存フォルダです。既存の `engine.yaml` は上書きしません。
 
-生成先の条件は[実行と設定の制約](#実行と設定の制約)を参照してください。
+生成した設定を使うには、実行時に `--engine-config` で指定します。省略すると CLI 同梱の既定設定を使います。
 
 | `engine init` の終了コード | 意味 |
 | --- | --- |
@@ -366,18 +329,15 @@ engine run ./main.csx --engine-config ./engine.yaml
 
 ## 実行と検証
 
-既定の Entry 名は `Main` です。
+既定の Entry 名は `Main` です。親と子の実行・検証コマンドは[.NET 10 のサンプル](#net-10-で-yaml-設定を読むファイルベースのフローを実行する)を参照してください。
 
-```bash
-engine run main.csx --workflow-config appsettings.yaml
-engine validate main.csx --workflow-config appsettings.yaml
-```
+`run` は指定した Entry を読み込み、設定値の型変換・上書き・検証を行ってから Step を実行します。Config API を使う場合は Step の既定設定と `--workflow-config` で設定を用意します。必要な設定を揃えられない場合は、最初の Step より前に失敗します。
 
-`run` は指定した Entry を読み込み、Step を実行します。Config API を使う場合は、Step の既定設定と `--workflow-config` で実行時の設定を用意します。
+`validate` は実行前の確認に使います。設定ファイルについてはパスの存在を確認し、設定値の確認は `run` が行います。たとえば `.csx` では、入口ファイル、Entry、`#load`、参照、コンパイルも確認します。
 
-`validate` は実行前の確認に使います。たとえば `.csx` では、入口ファイル、Entry、`#load`、参照、コンパイル、設定パスを確認します。設定値は `run` でワークフローを実行する際に検証します。
+`--workflow-config` と `--engine-config` の相対パスは、Entry のあるフォルダを基準にします。Entry を絶対パスで指定した場合も同様です。
 
-Config の一部は `--workflow-set` または短縮名の `--wset` で上書きできます。
+Config の一部は `--workflow-set` または短縮名の `--wset` で上書きできます。以下は、[既存の `.csx` の参考例](#既存の-csx-の参考例)で複数の Step に設定を割り当てた場合の指定です。
 
 ```bash
 engine run main.csx --workflow-config appsettings.yaml --workflow-set Convert.ToUpper=false
@@ -387,23 +347,15 @@ Step 登録単位 Config では、`--workflow-set` または `--wset` のキー�
 
 `ConvertStep.Config` の `Tags` と `Targets` は YAML のインライン配列でコレクション全体を置換できます。空白を含む断片やオブジェクト配列は、`Key=value` 全体を引用します。
 
-`PowerShell`:
+PowerShell と Bash では同じ書式を使えます。
 
-```powershell
+```text
 engine run main.csx --workflow-config appsettings.yaml --workflow-set 'Convert.Tags=[release, urgent]'
 engine run main.csx --workflow-config appsettings.yaml --wset 'Convert.Targets=[{Name: guide, Enabled: true}, {Name: api, Enabled: false}]'
 engine run main.csx --workflow-config appsettings.yaml --wset 'Convert.Tags=[]'
 ```
 
-`Bash`:
-
-```bash
-engine run main.csx --workflow-config appsettings.yaml --workflow-set 'Convert.Tags=[release, urgent]'
-engine run main.csx --workflow-config appsettings.yaml --wset 'Convert.Targets=[{Name: guide, Enabled: true}, {Name: api, Enabled: false}]'
-engine run main.csx --workflow-config appsettings.yaml --wset 'Convert.Tags=[]'
-```
-
-Entry を明示する場合は `--entry` を使います。
+既存の `.csx` で Entry を明示する場合も `--entry` を使います。
 
 ```bash
 engine run main.csx --entry Build
@@ -419,7 +371,7 @@ var DeployBuild = CompositeStep.Define("Build", namespaceName: "Deploy")
 
 この Entry は `--entry Deploy.Build` で指定します。短い `Build` が複数の名前空間にある場合は曖昧なので、完全修飾名を指定してください。
 
-## `#load` と参照
+## 既存の `.csx` の `#load` と参照
 
 ローカル `.csx` は `#load` で分割できます。
 
@@ -428,9 +380,9 @@ var DeployBuild = CompositeStep.Define("Build", namespaceName: "Deploy")
 #load "./shared/common.csx"
 ```
 
-ローカル `#load` の相対パスは、その行を書いた `.csx` のディレクトリを基準に指定します。読み込める場所は[読み込みと NuGet の制約](#読み込みと-nuget-の制約)を参照してください。
+ローカル `#load` の相対パスは、その行を書いた `.csx` のディレクトリを基準に指定します。読み込める場所は[`.csx` の読み込みの制約](#csx-の読み込みの制約)を参照してください。
 
-入口の `.csx` とローカル `#load` は絶対パスでも指定できます。`--workflow-config` と `--engine-config` の相対パスは、入口を絶対パスで指定した場合も、その入口のディレクトリが基準です。`EngineArguments.EntryPath` には解決済みの入口パスが入ります。
+入口の `.csx` とローカル `#load` は絶対パスでも指定できます。`EngineArguments.EntryPath` には解決済みの入口パスが入ります。
 
 次は `#r` の書式例です。アセンブリ名とファイルは、ホストで明示的に許可した参照を指定します。NuGet パッケージには固定バージョンを指定します。
 
@@ -446,7 +398,13 @@ NuGet script パッケージは `dotnet-script` 互換の形式で読み込め�
 #load "nuget: Simple.Targets.Csx, 6.0.0"
 ```
 
-NuGet を参照する `.csx` の依存関係を固定する場合は、ワークフローのルートに `devo6.nuget.lock.yaml` を置き、`--locked` を指定します。ロックファイルには、直接参照、解決済み依存関係、`targetFramework`、実行時識別子、`Dotnet.Script.Core` のバージョンを記録します。
+### NuGet の依存関係を固定する
+
+参照元には通常の NuGet 設定を使います。直接参照するパッケージを限定する場合は `--allow-nuget PackageId,Version` を指定します。
+
+ワークフローのルートに `devo6.nuget.lock.yaml` があれば、`#r "nuget: ..."` と `#load "nuget: ..."` の依存関係を照合します。差異があると検証・実行前に失敗します。NuGet 参照のあるフローでロックファイルを必須にするには `--locked` を指定します。
+
+ロックファイルには、直接参照、解決済み依存関係、`targetFramework`、実行時識別子、`Dotnet.Script.Core` の版を記録します。`verifyPackageSources: true` を指定すると、`packageSources` と実際の参照元を順序によらず照合します。
 
 ## 制約
 
@@ -455,34 +413,18 @@ NuGet を参照する `.csx` の依存関係を固定する場合は、ワーク
 | 項目 | 条件 |
 | --- | --- |
 | SDK | このサンプルは .NET SDK 10.0.404 以降の 10.0.4xx が対象です。 |
-| 起動 | 親・子ともにワークフローの起動には `engine run` を使います。 |
 | `#:include` のパス | 入口ファイルからの相対パスを `/` 区切りで指定します。空白、ワイルドカード、上位ディレクトリの指定は対象外です。 |
-| 子ファイル | `#:include` は入口だけに記述します。子に記述する `#:property` と `#:package` は、親と同じ行に揃えます。 |
+| 子ファイル | `#:include` は入口だけに記述します。子に記述する `#:property` と `#:package` は、親と同じ内容に揃えます。 |
 | パッケージ | 入口と同じフォルダに `devo6.nuget.lock.yaml` を置き、`verifyPackageSources: true` を指定します。版や参照元を変える場合は、CLI・入口のパッケージ指定・ロックファイル・`NuGet.Config` を揃えます。 |
 
-### 実行と設定の制約
-
-| 項目 | 条件 |
-| --- | --- |
-| 設定ファイル | YAML の用途は実行時の設定です。ワークフローは C# で定義し、Step は `StepContext` から設定を取得します。 |
-| `engine init` | 設定ファイルの生成専用です。生成先はハードリンクに対応した既存フォルダを指定します。既存の `engine.yaml` は上書き対象外です。 |
-| エンジン設定の読み込み | `--engine-config` を省略すると CLI 同梱の既定設定を使います。`engine init` で生成したファイルは、`--engine-config` に明示して読み込みます。相対パスの基準は入口のディレクトリです。 |
-| ワークフロー設定 | 既定の YAML で設定を構成できない Entry では `--workflow-config` が必要です。設定が不足すると最初の Step より前に失敗します。 |
-| `validate` と `run` | `validate` は設定パスの存在まで確認します。設定値の型変換、CLI からの上書き、値の検証は `run` が担当します。 |
-
-### 読み込みと NuGet の制約
+### `.csx` の読み込みの制約
 
 | 項目 | 条件 |
 | --- | --- |
 | ローカル `#load` | 相対パス・絶対パスともにワークフローのルート配下が対象です。循環読み込みは検証エラーです。 |
 | アセンブリとファイル参照 | 明示的に許可した参照が対象です。 |
-| NuGet 参照元 | `NuGet.config` などの通常の NuGet 設定を使います。`--allow-nuget PackageId,Version` を指定すると、直接参照を指定一覧に限定します。 |
-| `.csx` の NuGet ロック | `#r "nuget: ..."` と `#load "nuget: ..."` はロックファイルがある場合に照合します。差異があれば検証・実行前に失敗します。NuGet を参照する `.csx` に `--locked` を指定すると、ロックファイルが必須です。 |
-| `.csx` の参照元の照合 | `verifyPackageSources: true` を指定した場合は、`packageSources` と実際の参照元を順序によらず照合します。 |
 
-### 現行契約外
-
-以下は現行契約外、または未採用です。
+### 対応していない機能
 
 - YAML ワークフロー定義
 - Step 専用 Config 引数

@@ -2,14 +2,13 @@ version: 1
 targetFramework: net10.0
 verifyPackageSources: true
 packageSources:
-  - packages
   - https://api.nuget.org/v3/index.json
 directReferences:
   - packageId: Devo6.WorkFlow.Engine
-    version: '0.1.0'
+    version: '0.3.0'
 resolvedDependencies:
   - packageId: Devo6.WorkFlow.Engine
-    version: '0.1.0'
+    version: '0.3.0'
     direct: true
   - packageId: Dotnet.Script.Core
     version: '2.0.1'
