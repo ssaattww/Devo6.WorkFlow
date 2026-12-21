@@ -81,7 +81,7 @@ dotnet tool run engine -- validate main.csx --workflow-config appsettings.yaml
 dotnet tool run engine -- run main.csx --workflow-config appsettings.yaml
 ```
 
-検証に成功すると `Validation succeeded.` が表示されます。実行後の `output.txt` には `HELLO` が入ります。ファイルベースの `.cs` を実行する場合は、[親フローと子フローの例](#ファイルベースのワークフローを複数ファイルに分ける)を参照してください。`.cs` も `engine run` を使います。
+検証に成功すると `Validation succeeded.` が表示されます。実行後の `output.txt` には `HELLO` が入ります。
 
 **C# プロジェクトから Engine を参照する**
 
@@ -100,7 +100,7 @@ using Devo6.WorkFlow.Engine;
 Console.WriteLine(typeof(CompositeStep).FullName);
 ```
 
-`dotnet run --project Demo/Demo.csproj` で `Devo6.WorkFlow.Engine.CompositeStep` と表示されれば、参照できています。このコマンドは `Demo.csproj` を実行するもので、ワークフロー定義の起動には使いません。
+`dotnet run --project Demo/Demo.csproj` でサンプルの C# プロジェクトを実行します。`Devo6.WorkFlow.Engine.CompositeStep` と表示されれば、参照できています。
 
 ## ファイルベースのワークフローを複数ファイルに分ける
 
@@ -110,11 +110,11 @@ Console.WriteLine(typeof(CompositeStep).FullName);
 #:include Greeting.cs
 ```
 
-3つ以上のファイルに分ける場合も、含めるファイルを入口に1行ずつ並べます。パスは入口からの相対パスで、区切りは `/` です。空白、ワイルドカード、上位ディレクトリの指定は使えません。子を単独で起動するための `#:property` と `#:package` は親と同じ行を子にも書きます。子から新しい設定や依存先を追加したり、さらに `#:include` したりすることはできません。
+3つ以上のファイルに分ける場合も、含めるファイルを入口に1行ずつ並べます。子を単独で起動する場合は、親と同じ `#:property` と `#:package` の行を子にも書きます。
 
 ### サンプルを動かす
 
-.NET SDK 10.0.404 以降の 10.0.4xx が必要です。以下はリポジトリ直下から実行します。サンプルをリポジトリ外へコピーするのは、親ディレクトリのビルド設定を引き継がないためです。
+[制約](#制約) にある SDK を用意し、リポジトリ直下で次のコマンドを実行します。サンプルは、親ディレクトリのビルド設定から切り離すため、一時ディレクトリへコピーします。
 
 ```bash
 sample=$(mktemp -d)
@@ -131,9 +131,19 @@ cd "$sample"
 ./tool/engine run Greeting.cs --entry Greeting
 ```
 
-`validate` は処理を実行しません。親を `run` すると、子が `hello from file-based workflow` を表示した後、親が `Main received: hello from file-based workflow` を表示します。子を直接 `run` すると、最初の1行だけを表示します。どちらも `engine run` を使います。
+`validate` で実行前に定義を検証し、`run` で処理を実行します。親を `run` すると、子が `hello from file-based workflow` を表示した後、親が `Main received: hello from file-based workflow` を表示します。子を直接 `run` すると、最初の1行だけを表示します。
 
-この例の `0.1.0` は、このリポジトリから作成したローカルパッケージの版です。サンプルの `devo6.nuget.lock.yaml` は、`flow.cs` の指定版と `NuGet.Config` の参照元に対応しています。別の版や参照元を使う場合は、CLI・入口のパッケージ指定・ロック内容を揃えてください。
+この例の `0.1.0` は、このリポジトリから作成するローカルパッケージの版です。
+
+### 制約
+
+| 項目 | 条件 |
+| --- | --- |
+| SDK | このサンプルは .NET SDK 10.0.404 以降の 10.0.4xx が対象です。 |
+| 起動 | 親・子ともにワークフローの起動には `engine run` を使います。 |
+| `#:include` のパス | 入口ファイルからの相対パスを `/` 区切りで指定します。空白、ワイルドカード、上位ディレクトリの指定は対象外です。 |
+| 子ファイル | `#:include` は入口だけに記述します。子の `#:property` と `#:package` は親と同じ指定に揃えます。 |
+| パッケージ | 版や参照元を変える場合は、CLI・入口のパッケージ指定・`devo6.nuget.lock.yaml`・`NuGet.Config` を揃えます。 |
 
 ## 複数フォルダの例
 
