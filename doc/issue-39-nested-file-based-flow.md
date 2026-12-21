@@ -4,8 +4,8 @@
 
 ## 実行と検証
 
-- 親: `engine run ./flow.cs`。親の処理の中で子フローを一度実行する。
-- 子: `engine run ./Greeting.cs --entry Greeting`。子フローだけを実行する。
+- 親: `engine run ./flow.cs --workflow-config appsettings.yaml`。親の処理の中で子フローを一度実行する。
+- 子: `engine run ./Greeting.cs --entry Greeting --workflow-config appsettings.yaml`。子フローだけを実行する。
 - 検証だけ行うときは、同じ引数のまま `run` を `validate` に替える。
 
 取り込まれる子のビルド指定は、親のパッケージやビルド設定を変更しない。親に書かれたものと一致する許可済みプロパティ・固定パッケージ指定だけを子に書ける。パッケージのバージョン、ロック、読み込めるソースの範囲は従来どおり検証する。子の `#:include` の再帰展開はこの変更に含めない。
