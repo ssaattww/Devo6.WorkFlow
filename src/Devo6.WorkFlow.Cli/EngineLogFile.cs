@@ -212,8 +212,7 @@ internal sealed class EngineLogFile : IDisposable
                 // Once native replacement starts, even an error can move the original.
                 // From here on cleanup belongs to the recovery routine, not the outer finally.
                 ownsTemporary = false;
-                LogMigrationSecurity.ReplaceWithRecovery(temporary, path, unique + ".original",
-                    static (fresh, prior, backup) => File.Replace(fresh, prior, backup, ignoreMetadataErrors: false));
+                LogMigrationSecurity.ReplaceWithRecovery(temporary, path, unique + ".original", ReplacePreservingMetadata);
             }
             else
             {
@@ -234,6 +233,12 @@ internal sealed class EngineLogFile : IDisposable
                 Directory.Delete(directory);
             }
         }
+    }
+
+    /// <summary>元のファイルを控えに残して置換し、メタデータを引き継げない場合は失敗として扱います。</summary>
+    private static void ReplacePreservingMetadata(string fresh, string prior, string backup)
+    {
+        File.Replace(fresh, prior, backup, ignoreMetadataErrors: false);
     }
 
     /// <summary>保存形式の先頭行を上書きできる固定幅で整形します。</summary>

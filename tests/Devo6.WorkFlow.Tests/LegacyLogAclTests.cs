@@ -50,6 +50,7 @@ public sealed class LegacyLogAclTests
     }
 
     // Linux's UAPI stores version 2 followed by ordered little-endian (tag, permissions, ID) entries.
+    /// <summary>名前付きユーザーの権限だけが異なる ACL の試験データを作成します。</summary>
     private static byte[] Acl(ushort namedRead)
     {
         var buffer = new byte[44];
@@ -69,12 +70,14 @@ public sealed class LegacyLogAclTests
         return buffer;
     }
 
+    /// <summary>試験用ファイルまたはディレクトリに指定した ACL を設定します。</summary>
     private static void Put(string path, string key, byte[] bytes)
     {
         if (SetXattr(path, key, bytes, (nuint)bytes.Length, 0) < 0)
             throw new Win32Exception(Marshal.GetLastPInvokeError());
     }
 
+    /// <summary>試験用ファイルのアクセス ACL を読み取ります。</summary>
     private static byte[] Read(string path)
     {
         var bytes = new byte[256];
@@ -85,6 +88,7 @@ public sealed class LegacyLogAclTests
 
     private sealed class LinuxAclFactAttribute : FactAttribute
     {
+        /// <summary>POSIX ACL に対応する Linux でのみ試験を有効にします。</summary>
         public LinuxAclFactAttribute()
         {
             if (!OperatingSystem.IsLinux())
@@ -109,10 +113,13 @@ public sealed class LegacyLogAclTests
         }
     }
 
+    /// <summary>実行ユーザーの識別番号を取得します。</summary>
     [DllImport("libc", EntryPoint = "getuid")]
     private static extern uint GetUid();
+    /// <summary>試験用パスに拡張属性を書き込みます。</summary>
     [DllImport("libc", EntryPoint = "setxattr", SetLastError = true)]
     private static extern int SetXattr(string path, string name, byte[] value, nuint length, int flags);
+    /// <summary>試験用パスから拡張属性の値を読み取ります。</summary>
     [DllImport("libc", EntryPoint = "getxattr", SetLastError = true)]
     private static extern nint GetXattr(string path, string name, [Out] byte[] value, nuint length);
 }

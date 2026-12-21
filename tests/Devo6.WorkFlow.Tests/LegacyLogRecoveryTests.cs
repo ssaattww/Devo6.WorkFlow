@@ -61,12 +61,14 @@ public sealed class LegacyLogRecoveryTests
 
     private sealed class LinuxLinksTheoryAttribute : TheoryAttribute
     {
+        /// <summary>POSIX のリンクを使う試験を Linux でのみ有効にします。</summary>
         public LinuxLinksTheoryAttribute()
         {
             if (!OperatingSystem.IsLinux()) Skip = "Uses POSIX link fixtures.";
         }
     }
 
+    /// <summary>試験用ファイルにハードリンクを作成します。</summary>
     [System.Runtime.InteropServices.DllImport("libc", EntryPoint = "link", SetLastError = true)]
     private static extern int Link(string source, string destination);
 }

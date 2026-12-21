@@ -11,6 +11,7 @@ namespace Devo6.WorkFlow.Cli;
 /// <summary>既存ログを置換するときだけ、一時コピーと置換後のログのアクセス権を保護します。</summary>
 internal static class LogMigrationSecurity
 {
+    /// <summary>リンクをたどらずにログの存在を確認し、再解析ポイントは拒否します。</summary>
     internal static bool ExistsWithoutFollowingLink(string path)
     {
         try
@@ -25,6 +26,7 @@ internal static class LogMigrationSecurity
         }
     }
 
+    /// <summary>既存ログのハードリンク数を確認し、複数の名前を持つ場合は更新を拒否します。</summary>
     internal static void CheckSingleLink(FileStream file)
     {
         uint links;
@@ -49,6 +51,7 @@ internal static class LogMigrationSecurity
         if (links != 1) throw new IOException("Refusing to change a workflow log with multiple hard links.");
     }
 
+    /// <summary>旧ログの控えを取りながら置換し、失敗時は既存の復元先を上書きせずに元のログを戻します。</summary>
     internal static void ReplaceWithRecovery(string candidate, string path, string backup, Action<string, string, string> replace)
     {
         try
@@ -78,6 +81,7 @@ internal static class LogMigrationSecurity
         File.Delete(backup);
     }
 
+    /// <summary>一時ログを現在のユーザーだけが開ける状態で作成し、元の所有者とグループを維持できることを確認します。</summary>
     [SupportedOSPlatform("windows")]
     internal static FileStream CreatePrivateWindowsFile(string path, FileStream original)
     {
@@ -116,6 +120,7 @@ internal static class LogMigrationSecurity
         }
     }
 
+    /// <summary>ローカルの対応ファイルシステム上に、所有者だけが利用できる作業ディレクトリを作成します。</summary>
     [UnsupportedOSPlatform("windows")]
     internal static string CreatePrivateUnixDirectory(string path)
     {
@@ -144,11 +149,13 @@ internal static class LogMigrationSecurity
         }
     }
 
+    /// <summary>旧ログの所有者・モード・拡張属性を一時ファイルに写し、元と一致することを確認します。</summary>
     [UnsupportedOSPlatform("windows")]
     internal static void CopyUnixFileSecurity(FileStream source, FileStream destination)
     {
         SafeFileHandle from = source.SafeFileHandle, to = destination.SafeFileHandle;
         const uint ownershipAndMode = 0x1a; // STATX_UID | STATX_GID | STATX_MODE
+        /// <summary>開いているファイルから、所有者・グループ・モードを取得します。</summary>
         LinuxStat Attributes(SafeFileHandle fd)
         {
             Check(Statx(fd, "", 0x1000, ownershipAndMode, out var value)); // AT_EMPTY_PATH
@@ -204,6 +211,7 @@ internal static class LogMigrationSecurity
         return result;
     }
 
+    /// <summary>ネイティブ関数が失敗を返した場合、元のエラー番号を添えて例外にします。</summary>
     private static void Check(nint result)
     {
         if (result < 0)
@@ -226,6 +234,7 @@ internal static class LogMigrationSecurity
         [FieldOffset(16)] public uint Links;
     }
 
+    /// <summary>Windows のファイルハンドルから標準情報を読み取ります。</summary>
     [DllImport("kernel32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool GetFileInformationByHandleEx(SafeFileHandle fd, int info, out WindowsStandardInfo output, uint size);
@@ -236,20 +245,28 @@ internal static class LogMigrationSecurity
         [FieldOffset(0)] public nint Type;
     }
 
+    /// <summary>指定パスがあるファイルシステムの種類を取得します。</summary>
     [DllImport("libc", EntryPoint = "statfs", SetLastError = true)]
     private static extern int Statfs(string path, out LinuxFs fileSystem);
+    /// <summary>指定したモードで新規ディレクトリを作成します。</summary>
     [DllImport("libc", EntryPoint = "mkdir", SetLastError = true)]
     private static extern int Mkdir(string path, uint mode);
+    /// <summary>指定したファイル属性を取得します。</summary>
     [DllImport("libc", EntryPoint = "statx", SetLastError = true)]
     private static extern int Statx(SafeFileHandle fd, string path, int flags, uint mask, out LinuxStat stat);
+    /// <summary>ファイルハンドルが指すファイルの所有者とグループを変更します。</summary>
     [DllImport("libc", EntryPoint = "fchown", SetLastError = true)]
     private static extern int Chown(SafeFileHandle fd, uint uid, uint gid);
+    /// <summary>ファイルハンドルが指すファイルの拡張属性名を列挙します。</summary>
     [DllImport("libc", EntryPoint = "flistxattr", SetLastError = true)]
     private static extern nint ListXattr(SafeFileHandle fd, [Out] byte[] bytes, nuint length);
+    /// <summary>指定した拡張属性の値を読み取ります。</summary>
     [DllImport("libc", EntryPoint = "fgetxattr", SetLastError = true)]
     private static extern nint GetXattr(SafeFileHandle fd, string name, [Out] byte[] bytes, nuint length);
+    /// <summary>指定した拡張属性の値を書き込みます。</summary>
     [DllImport("libc", EntryPoint = "fsetxattr", SetLastError = true)]
     private static extern int SetXattr(SafeFileHandle fd, string name, byte[] bytes, nuint length, int flags);
+    /// <summary>指定した拡張属性を削除します。</summary>
     [DllImport("libc", EntryPoint = "fremovexattr", SetLastError = true)]
     private static extern int RemoveXattr(SafeFileHandle fd, string name);
 }
