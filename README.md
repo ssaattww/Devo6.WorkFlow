@@ -13,7 +13,7 @@
 
 ---
 
-`Devo6.WorkFlow` は、C# script だけでワークフローを定義して実行するエンジンです。利用者は `.csx` に Step 型、入出力型、Config 型、実行入口の `CompositeStep` を書きます。YAML は実行時 Config の入力であり、ワークフロー定義には使いません。
+`Devo6.WorkFlow` は、C# でワークフローを定義して実行するエンジンです。従来の `.csx` に加え、.NET 10 のファイルベースの `.cs` でも Step と実行入口を定義できます。YAML は実行時 Config の入力であり、ワークフロー定義には使いません。
 
 Step は `IStep<TOut>` または `IAsyncStep<TOut>` を実装します。Step 間の値は `Produce` や `StoreAs` で明示的に渡し、Step は必要な値を `StepInput` から取得します。Config は Step 専用引数ではなく、対象 Step の実行直前に `StepContext` へ登録されます。
 
@@ -63,6 +63,43 @@ NuGet の公開先へ登録済みの安定版を導入する場合は、パッ�
 dotnet tool install --global Devo6.WorkFlow.Cli
 dotnet add package Devo6.WorkFlow.Engine
 ```
+
+## ファイルベースのワークフローを複数ファイルに分ける
+
+[サンプル](samples/file-based-include/)は、入口の [`flow.cs`](samples/file-based-include/flow.cs) と、普通の C# メソッドを置く [`Greeting.cs`](samples/file-based-include/Greeting.cs) に分かれています。入口に次の1行を書きます。
+
+```csharp
+#:include Greeting.cs
+```
+
+3つ以上のファイルに分ける場合も、含めるファイルを入口に1行ずつ並べます。パスは入口からの相対パスで、区切りは `/` です。空白、ワイルドカード、上位ディレクトリの指定は使えません。`#:package` などの指定は入口にまとめます。
+
+### サンプルを動かす
+
+.NET SDK 10.0.404 以降の 10.0.4xx が必要です。以下はリポジトリ直下から実行します。サンプルをリポジトリ外へコピーするのは、親ディレクトリのビルド設定を引き継がないためです。
+
+```bash
+sample=$(mktemp -d)
+cp -R samples/file-based-include/. "$sample/"
+mkdir -p "$sample/packages"
+dotnet pack src/Devo6.WorkFlow.Engine/Devo6.WorkFlow.Engine.csproj -c Release -o "$sample/packages"
+dotnet pack src/Devo6.WorkFlow.Cli/Devo6.WorkFlow.Cli.csproj -c Release -o "$sample/packages"
+dotnet tool install Devo6.WorkFlow.Cli --version 0.1.0 --framework net10.0 \
+  --tool-path "$sample/tool" --source "$sample/packages"
+cd "$sample"
+./tool/engine validate flow.cs
+./tool/engine run flow.cs
+```
+
+`flow.cs` の `GreetingStep.Execute` から、別ファイルのメソッドを直接呼びます。`Greeting` をステップとして登録する必要はありません。
+
+```csharp
+string message = Greeting.CreateMessage("file-based workflow");
+```
+
+`validate` は処理を実行しません。`run` は `GreetingStep` を実行し、`hello from file-based workflow` と表示します。どちらも渡すのは入口の `flow.cs` だけです。`dotnet run` は使いません。
+
+この例の `0.1.0` は、このリポジトリから作成したローカルパッケージの版です。サンプルの `devo6.nuget.lock.yaml` は、`flow.cs` の指定版と `NuGet.Config` の参照元に対応しています。別の版や参照元を使う場合は、CLI・入口のパッケージ指定・ロック内容を揃えてください。
 
 ## 複数フォルダの例
 
