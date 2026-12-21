@@ -139,6 +139,7 @@ public static class Program
                 return 1;
             }
 
+            using ILoggerFactory? csLoggerFactory = csExecutionOptionsWithConfig.LoggerFactory;
             WorkflowResult csResult = builder.Run(
                 entryPath,
                 effectivePackageVersion,
@@ -146,14 +147,7 @@ public static class Program
                 csExecutionOptionsWithConfig,
                 configPaths,
                 allowedNuGetReferences: command.AllowedNuGetReferences);
-            if (csResult.Succeeded)
-            {
-                Console.WriteLine($"Succeeded: {csResult.EntryName}");
-                return 0;
-            }
-
-            Console.Error.WriteLine($"{csResult.ErrorCode}: {csResult.ErrorMessage}");
-            return 1;
+            return PrintRunResult(csResult, csLoggerFactory);
 #else
             Console.Error.WriteLine(
                 $"{WorkflowErrorCodes.ScriptFileRequiresNet10Host}: a .NET 10 host is required for file-based C# workflow input.");
@@ -210,20 +204,28 @@ public static class Program
             return 1;
         }
 
+        using ILoggerFactory? loggerFactory = executionOptions.LoggerFactory;
         WorkflowResult result = loader.Execute(
             entryPath,
             command.EntryName,
             executionOptions);
 
+        return PrintRunResult(result, loggerFactory);
+    }
+
+    /// <summary>.cs と .csx で実行結果を出力し、保存ログの失敗だけ復旧に使える詳細を優先します。</summary>
+    private static int PrintRunResult(WorkflowResult result, ILoggerFactory? loggerFactory)
+    {
         if (result.Succeeded)
         {
             Console.WriteLine($"Succeeded: {result.EntryName}");
-
             return 0;
         }
 
-        Console.Error.WriteLine($"{result.ErrorCode}: {result.ErrorMessage}");
-
+        string? fileError = (loggerFactory as EngineLoggerFactory)?.FilePreparationError;
+        string? message = fileError is null ? result.ErrorMessage
+            : $"{fileError} To continue with a new log, change Logging.File.NameFormat.";
+        Console.Error.WriteLine($"{result.ErrorCode}: {message}");
         return 1;
     }
 

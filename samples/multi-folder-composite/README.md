@@ -44,6 +44,36 @@ engine run "$ENTRY" --workflow-config appsettings.yaml --engine-config engine.ya
 
 root の `appsettings.yaml` は、Step 側の既定 YAML を全部置き換えるのではなく、境界 Config から必要な値だけを部分上書きします。このサンプルでは `Pipeline.Load.Path`、`Pipeline.Normalize.Uppercase`、`Pipeline.Report.Heading`、`Pipeline.Report.BodyHeading`、`Save.Path` を root 側で示し、`Pipeline.Parse` や `Pipeline.Analyze` は Step 側の既定 YAML をそのまま使います。
 
+### 保存ログの行数
+
+ファイルに保存するログは、先頭行の `BodyLineCount` に本文の行数を表示します。先頭行そのものは数えません。標準出力にはこの先頭行を追加しません。
+
+例えば `count.csx` を次の内容で作ると、保存形式ごとの違いを確認できます。
+
+```csharp
+using Devo6.WorkFlow.Engine;
+
+var Main = CompositeStep.Define("Main").Run("BuildMessage", _ => "ok");
+```
+
+```bash
+engine run count.csx --eset Logging.File.Enabled=true --eset Logging.File.Directory=logs --eset Logging.File.Format=Text --eset Logging.File.NameFormat=count.log
+engine run count.csx --eset Logging.File.Enabled=true --eset Logging.File.Directory=logs --eset Logging.File.Format=Json --eset Logging.File.NameFormat=count.jsonl
+```
+
+各コマンドを新しいファイルに対して1回実行すると、`logs/count.log` と `logs/count.jsonl` の先頭行には、それぞれ次のように本文4行が記録されます。
+
+```text
+# BodyLineCount:                   4
+```
+
+```json
+{"BodyLineCount":                  4}
+```
+
+実行中や終了処理をできずに中断した場合、行数は `null` です。同じファイルへの追記後は、以前の本文も含む行数になります。JSONログを読む処理では、先頭行を本文のログイベントとは分けて扱ってください。
+
+
 ## NuGet 参照の補完準備
 
 このディレクトリの `omnisharp.json` は、`.csx` 内の NuGet 参照を C# 言語サービスが解決できるように `enableScriptNuGetReferences` を有効にし、対象となる .NET の版を `net8.0` に固定します。

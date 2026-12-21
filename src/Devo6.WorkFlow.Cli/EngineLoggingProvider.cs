@@ -100,8 +100,11 @@ internal sealed class EngineLoggingProvider : ILoggerProvider
     private readonly string fallbackEntryName;
     private readonly EngineLoggingScopeState scopeState = new();
     private readonly object sync = new();
-    private StreamWriter? fileWriter;
+    private EngineLogFile? fileWriter;
     private bool disposed;
+
+    /// <summary>保存ログの準備が失敗した理由。実行経路が例外を包んでも利用できます。</summary>
+    internal string? FilePreparationError { get; private set; }
 
     /// <summary>
     /// ログ出力の設定を指定して provider を初期化します。
@@ -185,14 +188,14 @@ internal sealed class EngineLoggingProvider : ILoggerProvider
     /// </summary>
     public void Dispose()
     {
-        if (disposed)
-        {
-            return;
-        }
-
-        disposed = true;
         lock (sync)
         {
+            if (disposed)
+            {
+                return;
+            }
+
+            disposed = true;
             fileWriter?.Dispose();
             fileWriter = null;
         }
@@ -241,40 +244,31 @@ internal sealed class EngineLoggingProvider : ILoggerProvider
         Exception? exception,
         DateTimeOffset timestamp)
     {
-        StreamWriter targetWriter = EnsureFileWriter(scope.EntryName);
         string output = FormatLog(loggingOptions.FileFormat, timestamp, category, scope, level, message, exception);
         lock (sync)
         {
-            targetWriter.WriteLine(output);
-        }
-    }
-
-    /// <summary>
-    /// ファイル writer を必要に応じて初期化し、共有 writer を返します。
-    /// </summary>
-    /// <param name="entryName">初回作成時のログファイル名に使う EntryName。</param>
-    /// <returns>ログファイルへ書き込む writer。</returns>
-    private StreamWriter EnsureFileWriter(string? entryName)
-    {
-        if (fileWriter is not null)
-        {
-            return fileWriter;
-        }
-
-        lock (sync)
-        {
-            if (fileWriter is not null)
+            if (disposed)
             {
-                return fileWriter;
+                return;
             }
 
-            string logFilePath = CreateLogFilePath(entryName);
-            Directory.CreateDirectory(Path.GetDirectoryName(logFilePath)!);
-            fileWriter = new StreamWriter(new FileStream(logFilePath, FileMode.Append, FileAccess.Write, FileShare.Read))
+            if (fileWriter is null)
             {
-                AutoFlush = true,
-            };
-            return fileWriter;
+                string path = CreateLogFilePath(scope.EntryName);
+                try
+                {
+                    Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+                    fileWriter = new EngineLogFile(path, loggingOptions.FileFormat);
+                    FilePreparationError = null;
+                }
+                catch (Exception error) when (error is IOException or UnauthorizedAccessException or NotSupportedException)
+                {
+                    FilePreparationError = $"Could not prepare the workflow log '{path}'. {error.Message}";
+                    throw;
+                }
+            }
+
+            fileWriter.WriteLine(output);
         }
     }
 
@@ -666,6 +660,9 @@ internal sealed class EngineLoggingProvider : ILoggerProvider
 internal sealed class EngineLoggerFactory : ILoggerFactory
 {
     private readonly EngineLoggingProvider provider;
+
+    /// <summary>CLI が標準エラーに出す保存ログの準備失敗理由。</summary>
+    internal string? FilePreparationError => provider.FilePreparationError;
 
     /// <summary>
     /// CLI logger provider を作成して factory を初期化します。

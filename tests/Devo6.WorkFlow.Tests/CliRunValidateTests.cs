@@ -640,6 +640,9 @@ public sealed class CliRunValidateTests
         string content = File.ReadAllText(logFiles[0]);
         Assert.Contains("Entry started", content, StringComparison.Ordinal);
         Assert.Contains("Entry succeeded", content, StringComparison.Ordinal);
+        string[] lines = File.ReadAllLines(logFiles[0]);
+        Assert.StartsWith("# BodyLineCount:", lines[0], StringComparison.Ordinal);
+        Assert.Equal(lines.Length - 1, int.Parse(lines[0]["# BodyLineCount:".Length..], System.Globalization.CultureInfo.InvariantCulture));
     }
 
     /// <summary>
@@ -677,6 +680,34 @@ public sealed class CliRunValidateTests
         string logsDirectory = Path.Combine(directory, "logs");
         string[] logFiles = Directory.GetFiles(logsDirectory, "*_Main.log");
         Assert.Single(logFiles);
+    }
+
+    /// <summary>.csx 実行が反射境界を通っても、保存ログの準備失敗の理由と変更箇所を標準エラーに出します。</summary>
+    [Fact]
+    public async Task EngineRunReportsSavedLogPreparationFailure()
+    {
+        string scriptPath = CreateScript(
+            """
+            using Devo6.WorkFlow.Engine;
+
+            var Main = CompositeStep.Define("Main").Run("Message", _ => "main");
+            """);
+        string logPath = Path.Combine(Path.GetDirectoryName(scriptPath)!, "prior.log");
+        const string previous = "{\"BodyLineCount\":1}\n{\"Message\":\"prior\"}\n";
+        File.WriteAllText(logPath, previous);
+        CliResult result = await RunCliAsync(
+            "run", scriptPath,
+            "--engine-set", "Logging.Console.Enabled=false",
+            "--engine-set", "Logging.File.Enabled=true",
+            "--engine-set", "Logging.File.Directory=.",
+            "--engine-set", "Logging.File.NameFormat=prior.log",
+            "--engine-set", "Logging.File.Format=Text");
+
+        Assert.Equal(1, result.ExitCode);
+        Assert.Contains(WorkflowErrorCodes.ScriptLoadFailed, result.StandardError, StringComparison.Ordinal);
+        Assert.Contains("different output format", result.StandardError, StringComparison.Ordinal);
+        Assert.Contains("Logging.File.NameFormat", result.StandardError, StringComparison.Ordinal);
+        Assert.Equal(previous, File.ReadAllText(logPath));
     }
 
     /// <summary>
