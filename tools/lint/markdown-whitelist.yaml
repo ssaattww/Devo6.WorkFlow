@@ -445,6 +445,8 @@ entries:
     description: 型や値の情報を実行時に調べる仕組み。
   - term: リンク
     description: 別の場所や対象を指す参照。
+  - term: ハードリンク
+    description: 同じファイルの内容を指す別の名前。
   - term: シンボリックリンク
     description: 別のパスを指す参照。
   - term: ローカル

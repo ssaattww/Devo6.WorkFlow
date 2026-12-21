@@ -1,5 +1,6 @@
 using System.Collections;
 using Devo6.WorkFlow.Abstractions;
+using System.Security.Cryptography;
 using System.Text.RegularExpressions;
 
 namespace Devo6.WorkFlow.Engine;
@@ -16,6 +17,13 @@ internal static class CsFileInputPreflight
     private static readonly Regex ExactPackageVersion = new(
         @"^\d+(?:\.\d+){2,3}(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$",
         RegexOptions.CultureInvariant | RegexOptions.Compiled);
+    private static readonly Regex IncludeDirective = new(
+        @"^#:include[ \t]+(?<path>[\p{L}\p{M}\p{N}_.-]+(?:/[\p{L}\p{M}\p{N}_.-]+)*)[ \t]*$",
+        RegexOptions.CultureInvariant | RegexOptions.Compiled);
+
+    /// <summary>ソース一覧の照合に使用するパス比較方法です。</summary>
+    internal static StringComparer SourcePathComparer =>
+        OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
 
     /// <summary>
     /// 現在の Engine asset の target framework を取得します。
@@ -62,7 +70,8 @@ internal static class CsFileInputPreflight
                 $"Entry file was not found: {entryPath}");
         }
 
-        if (!TryValidateDirectives(entryPath, out Dictionary<string, string> packageReferences, out string directiveError))
+        if (!TryValidateDirectives(Path.GetFullPath(entryPath), out Dictionary<string, string> packageReferences,
+                out List<SourceInput> sources, out string directiveError))
         {
             return PreflightResult.Failure(WorkflowErrorCodes.ScriptFileDirectiveInvalid, directiveError);
         }
@@ -95,7 +104,7 @@ internal static class CsFileInputPreflight
                 $"NuGet lock file was not found: {lockPath}");
         }
 
-        return PreflightResult.Successful(packageReferences, lockPath);
+        return PreflightResult.Successful(packageReferences, lockPath, sources);
     }
 
     /// <summary>
@@ -163,13 +172,24 @@ internal static class CsFileInputPreflight
     private static bool TryValidateDirectives(
         string entryPath,
         out Dictionary<string, string> packageReferences,
+        out List<SourceInput> sources,
         out string error)
     {
         error = "";
         packageReferences = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        sources = [];
         var properties = new Dictionary<string, string>(StringComparer.Ordinal);
+        var entryBuildDirectives = new HashSet<string>(StringComparer.Ordinal);
+        var includes = new List<string>();
+        var paths = new HashSet<string>(SourcePathComparer) { entryPath };
+        if (!TryReadSource(entryPath, relativePath: null, out SourceInput entry, out byte[] entryBytes, out error))
+        {
+            return false;
+        }
 
-        foreach (string line in File.ReadLines(entryPath))
+        sources.Add(entry);
+        using var reader = new StreamReader(new MemoryStream(entryBytes));
+        while (reader.ReadLine() is { } line)
         {
             string directive = line;
             if (!directive.StartsWith("#:", StringComparison.Ordinal))
@@ -202,6 +222,7 @@ internal static class CsFileInputPreflight
                     return false;
                 }
 
+                entryBuildDirectives.Add(directive.TrimEnd());
                 continue;
             }
 
@@ -220,6 +241,29 @@ internal static class CsFileInputPreflight
                     return false;
                 }
 
+                entryBuildDirectives.Add(directive.TrimEnd());
+                continue;
+            }
+
+            if (directive.StartsWith("#:include", StringComparison.Ordinal))
+            {
+                Match match = IncludeDirective.Match(directive);
+                string relativePath = match.Groups["path"].Value;
+                if (!match.Success || !relativePath.EndsWith(".cs", StringComparison.Ordinal)
+                    || relativePath.Split('/').Any(segment => segment.EndsWith('.')))
+                {
+                    error = $"An include must name one relative .cs file beneath the entry directory: {line}";
+                    return false;
+                }
+
+                string fullPath = Path.GetFullPath(Path.Combine(Path.GetDirectoryName(entryPath)!, relativePath));
+                if (!paths.Add(fullPath))
+                {
+                    error = $"A source file may be included only once: {relativePath}";
+                    return false;
+                }
+
+                includes.Add(relativePath);
                 continue;
             }
 
@@ -247,8 +291,95 @@ internal static class CsFileInputPreflight
             return false;
         }
 
+        foreach (string relativePath in includes)
+        {
+            if (!TryReadSource(entryPath, relativePath, out SourceInput include, out byte[] includeBytes, out error))
+            {
+                return false;
+            }
+
+            var permittedDirectives = new HashSet<string>(entryBuildDirectives, StringComparer.Ordinal);
+            using var includeReader = new StreamReader(new MemoryStream(includeBytes));
+            while (includeReader.ReadLine() is { } includeLine)
+            {
+                if (includeLine.TrimStart().StartsWith("#:", StringComparison.Ordinal)
+                    && !permittedDirectives.Remove(includeLine.TrimEnd()))
+                {
+                    error = $"An included file may repeat only the entry file's build directives once each: {relativePath}: {includeLine}";
+                    return false;
+                }
+            }
+
+            sources.Add(include);
+        }
+
         return true;
     }
+
+    /// <summary>コードを解析したバイト列と照合用の指紋を同じ読み込みから取得します。</summary>
+    private static bool TryReadSource(string entryPath, string? relativePath, out SourceInput source,
+        out byte[] bytes, out string error)
+    {
+        string path = entryPath;
+        try
+        {
+            if (relativePath is not null)
+            {
+                path = Path.GetDirectoryName(entryPath)!;
+                string[] segments = relativePath.Split('/');
+                for (int index = 0; index < segments.Length; index++)
+                {
+                    path = Path.Combine(path, segments[index]);
+                    FileAttributes attributes = File.GetAttributes(path);
+                    bool isDirectory = (attributes & FileAttributes.Directory) != 0;
+                    if ((attributes & FileAttributes.ReparsePoint) != 0 || isDirectory != (index < segments.Length - 1))
+                    {
+                        throw new IOException("Includes must refer to files and directories without symbolic links.");
+                    }
+                }
+            }
+
+            bytes = File.ReadAllBytes(path);
+            source = new SourceInput(Path.GetFullPath(path), relativePath, Convert.ToHexString(SHA256.HashData(bytes)));
+            error = "";
+            return true;
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException
+            or System.Security.SecurityException or ArgumentException or NotSupportedException)
+        {
+            source = default;
+            bytes = [];
+            error = $"Cannot read workflow source {relativePath ?? entryPath}: {exception.Message}";
+            return false;
+        }
+    }
+
+    /// <summary>検査したソースが引き続き同じ内容であることを確認します。</summary>
+    internal static bool SourceInputsMatch(string entryPath, IReadOnlyList<SourceInput> sources, out string error)
+    {
+        foreach (SourceInput expected in sources)
+        {
+            if (!TryReadSource(entryPath, expected.RelativePath, out SourceInput current, out _, out error))
+            {
+                return false;
+            }
+
+            if (!string.Equals(current.Fingerprint, expected.Fingerprint, StringComparison.Ordinal))
+            {
+                error = $"Workflow source changed: {expected.FullPath}";
+                return false;
+            }
+        }
+
+        error = "";
+        return true;
+    }
+
+    /// <summary>検査したソースのパスと内容の指紋です。</summary>
+    /// <param name="FullPath">ソースファイルの絶対パスです。</param>
+    /// <param name="RelativePath">起点ファイルからの相対パスです。起点ファイル自体の場合は null です。</param>
+    /// <param name="Fingerprint">入力検査時点のソース内容の指紋です。</param>
+    internal readonly record struct SourceInput(string FullPath, string? RelativePath, string Fingerprint);
 
     /// <summary>
     /// restore 前入力検査の結果を保持します。
@@ -258,18 +389,20 @@ internal static class CsFileInputPreflight
         string ErrorCode,
         string ErrorMessage,
         IReadOnlyDictionary<string, string> PackageReferences,
-        string LockFilePath)
+        string LockFilePath,
+        IReadOnlyList<SourceInput> Sources)
     {
         /// <summary>
         /// 前提検査の成功結果を作成します。
         /// </summary>
-        internal static PreflightResult Successful(IReadOnlyDictionary<string, string> packageReferences, string lockFilePath) =>
-            new(true, "", "", packageReferences, lockFilePath);
+        internal static PreflightResult Successful(IReadOnlyDictionary<string, string> packageReferences, string lockFilePath,
+            IReadOnlyList<SourceInput> sources) =>
+            new(true, "", "", packageReferences, lockFilePath, sources);
 
         /// <summary>
         /// workflow 検証または実行の失敗結果を作成します。
         /// </summary>
         internal static PreflightResult Failure(string errorCode, string errorMessage) =>
-            new(false, errorCode, errorMessage, new Dictionary<string, string>(), "");
+            new(false, errorCode, errorMessage, new Dictionary<string, string>(), "", []);
     }
 }

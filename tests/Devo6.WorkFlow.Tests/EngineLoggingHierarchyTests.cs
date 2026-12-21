@@ -1,3 +1,5 @@
+using System.Security.AccessControl;
+using System.Security.Principal;
 using Devo6.WorkFlow.Abstractions;
 using Devo6.WorkFlow.Cli;
 using Devo6.WorkFlow.Engine;
@@ -213,9 +215,11 @@ public sealed class EngineLoggingHierarchyTests
             }
 
             lines = File.ReadAllLines(Path.Combine(directory, "scope.jsonl"));
-            Assert.Equal(2, lines.Length);
+            Assert.Equal(3, lines.Length);
+            using JsonDocument headerDocument = JsonDocument.Parse(lines[0]);
+            Assert.Equal(lines.Length - 1, headerDocument.RootElement.GetProperty("BodyLineCount").GetInt64());
 
-            using JsonDocument branchDocument = JsonDocument.Parse(lines[0]);
+            using JsonDocument branchDocument = JsonDocument.Parse(lines[1]);
             JsonElement branchRoot = branchDocument.RootElement;
             Assert.Equal("Main", branchRoot.GetProperty("EntryName").GetString());
             Assert.Equal("ThenStep", branchRoot.GetProperty("StepName").GetString());
@@ -225,7 +229,7 @@ public sealed class EngineLoggingHierarchyTests
                 new[] { "Main", "Choice", "then", "ThenStep" },
                 branchRoot.GetProperty("ExecutionPath").EnumerateArray().Select(element => element.GetString()!).ToArray());
 
-            using JsonDocument entryDocument = JsonDocument.Parse(lines[1]);
+            using JsonDocument entryDocument = JsonDocument.Parse(lines[2]);
             JsonElement entryRoot = entryDocument.RootElement;
             Assert.Equal("Main", entryRoot.GetProperty("EntryName").GetString());
             Assert.Equal(JsonValueKind.Null, entryRoot.GetProperty("StepName").ValueKind);
@@ -234,6 +238,86 @@ public sealed class EngineLoggingHierarchyTests
             Assert.Equal(
                 new[] { "Main" },
                 entryRoot.GetProperty("ExecutionPath").EnumerateArray().Select(element => element.GetString()!).ToArray());
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    /// <summary>保存ログの先頭行を除く実際の本文行数が、追記後にも一致することを確認します。</summary>
+    /// <param name="json">JSON形式で検証する場合は true。</param>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void SavedLogHeaderTracksPhysicalLinesAcrossAppends(bool json)
+    {
+        string directory = CreateTemporaryDirectory();
+        string path = Path.Combine(directory, "lines.log");
+        var options = new EngineLoggingOptions
+        {
+            ConsoleEnabled = false,
+            FileEnabled = true,
+            FileDirectory = directory,
+            FileNameFormat = "lines.log",
+            FileFormat = json ? EngineLoggingFormat.Json : EngineLoggingFormat.Text,
+        };
+
+        try
+        {
+            File.WriteAllText(path, json ? "{\"Message\":\"old\"}" : "old", new System.Text.UTF8Encoding(true));
+            const UnixFileMode restricted = UnixFileMode.UserRead | UnixFileMode.UserWrite;
+            string? originalDacl = null;
+            if (OperatingSystem.IsWindows())
+            {
+                using var identity = WindowsIdentity.GetCurrent();
+                var info = new FileInfo(path);
+                var acl = new FileSecurity();
+                acl.SetAccessRuleProtection(true, false);
+                acl.AddAccessRule(new FileSystemAccessRule(identity.User!, FileSystemRights.FullControl, AccessControlType.Allow));
+                // This extra ACE distinguishes the old log from the owner-only staging file.
+                acl.AddAccessRule(new FileSystemAccessRule(new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null),
+                    FileSystemRights.Read, AccessControlType.Allow));
+                info.SetAccessControl(acl);
+                originalDacl = info.GetAccessControl(AccessControlSections.Access).GetSecurityDescriptorSddlForm(AccessControlSections.Access);
+            }
+            else
+            {
+                File.SetUnixFileMode(path, restricted);
+            }
+
+            using (var provider = new EngineLoggingProvider(options, null))
+            {
+                provider.CreateLogger("test").LogError(new InvalidOperationException("cause"), "first\r\nsecond");
+                using var live = new StreamReader(new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite));
+                Assert.Contains("null", live.ReadLine()!);
+            }
+
+            if (OperatingSystem.IsWindows())
+            {
+                Assert.Equal(originalDacl, new FileInfo(path).GetAccessControl(AccessControlSections.Access)
+                    .GetSecurityDescriptorSddlForm(AccessControlSections.Access));
+            }
+            else
+            {
+                Assert.Equal(restricted, File.GetUnixFileMode(path));
+            }
+
+            string[] first = File.ReadAllLines(path);
+            Assert.Equal(json ? 3 : 5, first.Length);
+            Assert.Equal(json ? "{\"Message\":\"old\"}" : "old", first[1]);
+            using (var provider = new EngineLoggingProvider(options, null))
+            {
+                Parallel.For(0, 10, i => provider.CreateLogger("test").LogInformation("entry {Index}", i));
+            }
+
+            string[] all = File.ReadAllLines(path);
+            long declared = json
+                ? JsonDocument.Parse(all[0]).RootElement.GetProperty("BodyLineCount").GetInt64()
+                : long.Parse(all[0].Split(':')[1], System.Globalization.CultureInfo.InvariantCulture);
+            Assert.Equal(all.Length - 1, declared);
+            Assert.Equal(first.Skip(1), all.Skip(1).Take(first.Length - 1));
+            Assert.Equal(first.Length + 10, all.Length);
         }
         finally
         {

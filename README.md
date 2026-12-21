@@ -13,7 +13,7 @@
 
 ---
 
-`Devo6.WorkFlow` は、C# script だけでワークフローを定義して実行するエンジンです。利用者は `.csx` に Step 型、入出力型、Config 型、実行入口の `CompositeStep` を書きます。YAML は実行時 Config の入力であり、ワークフロー定義には使いません。
+`Devo6.WorkFlow` は、C# でワークフローを定義して実行するエンジンです。従来の `.csx` に加え、.NET 10 のファイルベースの `.cs` でも Step と実行入口を定義できます。YAML は実行時 Config の入力であり、ワークフロー定義には使いません。
 
 Step は `IStep<TOut>` または `IAsyncStep<TOut>` を実装します。Step 間の値は `Produce` や `StoreAs` で明示的に渡し、Step は必要な値を `StepInput` から取得します。Config は Step 専用引数ではなく、対象 Step の実行直前に `StepContext` へ登録されます。
 
@@ -64,31 +64,32 @@ dotnet tool install --global Devo6.WorkFlow.Cli
 dotnet add package Devo6.WorkFlow.Engine
 ```
 
-### .NET 10 で試す
+### .NET 10 で公開版を試す
 
-空のフォルダで `dotnet --version` が `10.0.x` と表示されることを確認します。以下は NuGet.org の公開版 `0.2.8-pre` を使う例です。
+.NET 10 SDK を使います。以下は NuGet.org のプレリリース版 `0.2.16-pre` で、リポジトリのビルドは不要です。
 
-**CLI でワークフローを実行する**
+ファイルベースの `.cs` で新しく始める場合は、[親フローと子フローをそれぞれ実行する例](#ファイルベースのワークフローを複数ファイルに分ける)へ進んでください。親から子を呼ぶ場合も、子だけを起動する場合も `engine run` を使います。
 
-[最小例](#最小例) の `main.csx` と `appsettings.yaml` をこのフォルダに保存し、`input.txt` に `hello` と書きます。
-この版の CLI は .NET 8 向けなので、.NET 10 だけの環境でも起動できるように `--allow-roll-forward` を付けます。
+**CLI で既存形式の `.csx` を実行する**
+
+空のフォルダに [最小例](#最小例) の `main.csx` と `appsettings.yaml` を保存し、`input.txt` に `hello` と書きます。同じフォルダで次を実行します。
 
 ```bash
 dotnet new tool-manifest
-dotnet tool install Devo6.WorkFlow.Cli --version 0.2.8-pre --allow-roll-forward
+dotnet tool install Devo6.WorkFlow.Cli --version 0.2.16-pre
 dotnet tool run engine -- validate main.csx --workflow-config appsettings.yaml
 dotnet tool run engine -- run main.csx --workflow-config appsettings.yaml
 ```
 
-検証に成功すると `Validation succeeded.` が表示され、実行後の `output.txt` には `HELLO` が入ります。
+検証に成功すると `Validation succeeded.` が表示されます。実行後の `output.txt` には `HELLO` が入ります。ファイルベースの `.cs` を実行する場合は、[親フローと子フローの例](#ファイルベースのワークフローを複数ファイルに分ける)を参照してください。`.cs` も `engine run` を使います。
 
 **C# プロジェクトから Engine を参照する**
 
-CLI を使わずに公開 API を試す場合は、次のコマンドでコンソールアプリを作ります。
+CLI ではなく、アプリから公開 API を使う場合は、コンソールプロジェクトに参照用パッケージを追加します。
 
 ```bash
 dotnet new console -n Demo -f net10.0
-dotnet package add Devo6.WorkFlow.Engine --version 0.2.8-pre --project Demo
+dotnet package add Devo6.WorkFlow.Engine --version 0.2.16-pre --project Demo/Demo.csproj
 ```
 
 `Demo/Program.cs` を次の内容に置き換えます。
@@ -99,7 +100,40 @@ using Devo6.WorkFlow.Engine;
 Console.WriteLine(typeof(CompositeStep).FullName);
 ```
 
-`dotnet run --project Demo` で `Devo6.WorkFlow.Engine.CompositeStep` と表示されれば、参照できています。
+`dotnet run --project Demo/Demo.csproj` で `Devo6.WorkFlow.Engine.CompositeStep` と表示されれば、参照できています。このコマンドは `Demo.csproj` を実行するもので、ワークフロー定義の起動には使いません。
+
+## ファイルベースのワークフローを複数ファイルに分ける
+
+[サンプル](samples/file-based-include/)は、親フロー [`flow.cs`](samples/file-based-include/flow.cs) と、挨拶を作って表示する子フロー [`Greeting.cs`](samples/file-based-include/Greeting.cs) に分かれています。親は次の1行で子の定義を読み込み、子フローの結果を受け取ります。同じ `Greeting.cs` を直接指定すると、子フローだけを実行できます。
+
+```csharp
+#:include Greeting.cs
+```
+
+3つ以上のファイルに分ける場合も、含めるファイルを入口に1行ずつ並べます。パスは入口からの相対パスで、区切りは `/` です。空白、ワイルドカード、上位ディレクトリの指定は使えません。子を単独で起動するための `#:property` と `#:package` は親と同じ行を子にも書きます。子から新しい設定や依存先を追加したり、さらに `#:include` したりすることはできません。
+
+### サンプルを動かす
+
+.NET SDK 10.0.404 以降の 10.0.4xx が必要です。以下はリポジトリ直下から実行します。サンプルをリポジトリ外へコピーするのは、親ディレクトリのビルド設定を引き継がないためです。
+
+```bash
+sample=$(mktemp -d)
+cp -R samples/file-based-include/. "$sample/"
+mkdir -p "$sample/packages"
+dotnet pack src/Devo6.WorkFlow.Engine/Devo6.WorkFlow.Engine.csproj -c Release -o "$sample/packages"
+dotnet pack src/Devo6.WorkFlow.Cli/Devo6.WorkFlow.Cli.csproj -c Release -o "$sample/packages"
+dotnet tool install Devo6.WorkFlow.Cli --version 0.1.0 --framework net10.0 \
+  --tool-path "$sample/tool" --source "$sample/packages"
+cd "$sample"
+./tool/engine validate flow.cs
+./tool/engine run flow.cs
+./tool/engine validate Greeting.cs --entry Greeting
+./tool/engine run Greeting.cs --entry Greeting
+```
+
+`validate` は処理を実行しません。親を `run` すると、子が `hello from file-based workflow` を表示した後、親が `Main received: hello from file-based workflow` を表示します。子を直接 `run` すると、最初の1行だけを表示します。どちらも `engine run` を使います。
+
+この例の `0.1.0` は、このリポジトリから作成したローカルパッケージの版です。サンプルの `devo6.nuget.lock.yaml` は、`flow.cs` の指定版と `NuGet.Config` の参照元に対応しています。別の版や参照元を使う場合は、CLI・入口のパッケージ指定・ロック内容を揃えてください。
 
 ## 複数フォルダの例
 
@@ -305,6 +339,26 @@ var Main = CompositeStep.Define("Main")
 ```
 
 分岐の中でも `Run`、`RunIf`、`TapIf`、`If`、`Switch`、`Produce`、`StoreAs`、`Discard` を使えます。選ばれなかった分岐の Step は実行されず、実行記録にも分岐内 Step としては出ません。
+
+## エンジン設定の初期生成
+
+ログ出力などの既定値を変えたいときは、作業フォルダで `engine init` を実行します。CLI に同梱された `config/engine.defaults.yaml` と同じ内容の `engine.yaml` ができます。ワークフローは起動しません。
+
+```bash
+engine init
+# engine.yaml を編集してから、同じフォルダの main.csx を実行
+engine run ./main.csx --engine-config ./engine.yaml
+```
+
+別の場所に生成するには `engine init --directory ./workflow` のように、既存のフォルダを指定します。`--directory` は現在の作業フォルダ、`--engine-config` は Entry のあるフォルダを基準にします。生成した設定は自動では読み込まれません。
+
+既存の `engine.yaml` は上書きしません。生成先ではハードリンクを作成できる必要があります。
+
+| `engine init` の終了コード | 意味 |
+| --- | --- |
+| 0 | 設定を生成しました。 |
+| 1 | 同名のファイル、リンク、フォルダがあるか、読込み・書込みなどに失敗しました。 |
+| 2 | 引数が不正です。 |
 
 ## 実行と検証
 

@@ -11,6 +11,106 @@ namespace Devo6.WorkFlow.Tests;
 /// </summary>
 public sealed class CsFileInputPreflightTests
 {
+    /// <summary>複数の明示的な補助ファイルを受理し、内容の変更を検出します。</summary>
+    [Fact]
+    public void PreflightTracksAllExplicitIncludes()
+    {
+        string entry = CreateFileBasedSource("#:include Steps/Greeting.cs\n#:include Shared.cs");
+        string directory = Path.GetDirectoryName(entry)!;
+        try
+        {
+            Directory.CreateDirectory(Path.Combine(directory, "Steps"));
+            string greeting = Path.Combine(directory, "Steps", "Greeting.cs");
+            string shared = Path.Combine(directory, "Shared.cs");
+            File.WriteAllText(greeting, "internal class Greeting { }");
+            File.WriteAllText(shared, "internal class Shared { }");
+            File.WriteAllText(Path.Combine(directory, "devo6.nuget.lock.yaml"), "version: 1\n");
+
+            var result = CsFileInputPreflight.Validate(entry, "net10.0");
+
+            Assert.True(result.Succeeded, result.ErrorMessage);
+            Assert.Equal(new[] { entry, greeting, shared }, result.Sources.Select(source => source.FullPath));
+            Assert.True(CsFileInputPreflight.SourceInputsMatch(entry, result.Sources, out _));
+            File.AppendAllText(greeting, "\n// Changed");
+            Assert.False(CsFileInputPreflight.SourceInputsMatch(entry, result.Sources, out string error));
+            Assert.Contains("Greeting.cs", error, StringComparison.Ordinal);
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    /// <summary>親と同じビルド指定を繰り返す子を、親・子どちらの入口からも受理します。</summary>
+    [Fact]
+    public void PreflightAcceptsMatchingChildDirectivesFromEitherEntry()
+    {
+        string entry = CreateFileBasedSource("#:include Greeting.cs\n#:package Example@[1.0.0]");
+        string directory = Path.GetDirectoryName(entry)!;
+        try
+        {
+            string child = Path.Combine(directory, "Greeting.cs");
+            File.WriteAllText(child, """
+                #:package Example@[1.0.0]
+                #:property OutputType=Library
+                #:property TargetFramework=net10.0
+                #:property PublishAot=false
+                #:package Devo6.WorkFlow.Engine@[0.1.0]
+                """);
+            File.WriteAllText(Path.Combine(directory, "devo6.nuget.lock.yaml"), "version: 1\n");
+
+            var parentResult = CsFileInputPreflight.Validate(entry, "net10.0");
+            var childResult = CsFileInputPreflight.Validate(child, "net10.0");
+
+            Assert.True(parentResult.Succeeded, parentResult.ErrorMessage);
+            Assert.True(childResult.Succeeded, childResult.ErrorMessage);
+            Assert.Equal(new[] { entry, child }, parentResult.Sources.Select(source => source.FullPath));
+            Assert.Equal(child, Assert.Single(childResult.Sources).FullPath);
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    /// <summary>指定外の参照や補助ファイルに書かれた別の指定は拒否します。</summary>
+    [Theory]
+    [InlineData("#:include ../Helper.cs")]
+    [InlineData("#:include /tmp/Helper.cs")]
+    [InlineData("#:include C:/Helper.cs")]
+    [InlineData("#:include Steps/*.cs")]
+    [InlineData("#:include Steps")]
+    [InlineData("#:include missing.cs")]
+    [InlineData("#:include main.cs")]
+    [InlineData("#:include Helper.cs\n#:include Helper.cs")]
+    [InlineData("#:include Helper.cs", "#:package Test@[1.0.0]")]
+    [InlineData("#:include Helper.cs", "#:package Devo6.WorkFlow.Engine@[0.2.0]")]
+    [InlineData("#:include Helper.cs", "#:property OutputType=Exe")]
+    [InlineData("#:include Helper.cs", "#:property RuntimeIdentifier=linux-x64")]
+    [InlineData("#:include Helper.cs", " #:property PublishAot=false")]
+    [InlineData("#:include Helper.cs", "#:property PublishAot=false\n#:property PublishAot=false")]
+    [InlineData("#:include Helper.cs", "#:include Nested.cs")]
+    public void PreflightRejectsUnsupportedIncludes(string directive, string helper = "internal class Helper { }")
+    {
+        string entry = CreateFileBasedSource(directive);
+        string directory = Path.GetDirectoryName(entry)!;
+        try
+        {
+            Directory.CreateDirectory(Path.Combine(directory, "Steps"));
+            File.WriteAllText(Path.Combine(directory, "Helper.cs"), helper);
+            File.WriteAllText(Path.Combine(directory, "devo6.nuget.lock.yaml"), "version: 1\n");
+
+            var result = CsFileInputPreflight.Validate(entry, "net10.0");
+
+            Assert.False(result.Succeeded);
+            Assert.Equal(WorkflowErrorCodes.ScriptFileDirectiveInvalid, result.ErrorCode);
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
     private const string Net8Host = ".NETCoreApp,Version=v8.0";
     private const string Net10Host = ".NETCoreApp,Version=v10.0";
 
@@ -155,11 +255,19 @@ public sealed class CsFileInputPreflightTests
     /// <summary>
     /// build の実行中に元入力が変化した場合、既に出力 DLL があっても成果物を返しません。
     /// </summary>
-    [Fact(DisplayName = "builder rejects a generated assembly when its input changes during build")]
-    public void BuilderDiscardsAssemblyAfterInputMutationDuringBuild()
+    [Theory(DisplayName = "builder rejects a generated assembly when its input changes during build")]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public void BuilderDiscardsAssemblyAfterInputMutationDuringBuild(bool includeHelper, bool sdkOmitsHelper)
     {
-        string sourcePath = CreateFileBasedSource();
+        string sourcePath = CreateFileBasedSource(includeHelper ? "#:include Helper.cs" : null);
         string directory = Path.GetDirectoryName(sourcePath)!;
+        string? helper = includeHelper ? Path.Combine(directory, "Helper.cs") : null;
+        if (helper is not null)
+        {
+            File.WriteAllText(helper, "internal class Helper { }");
+        }
         string feedPath = Path.Combine(directory, "feed");
         Directory.CreateDirectory(feedPath);
         File.WriteAllText(Path.Combine(directory, "NuGet.Config"),
@@ -180,12 +288,23 @@ public sealed class CsFileInputPreflightTests
                 direct: true
             """);
         string outputRoot = Path.Combine(directory, "sdk-output");
-        var runner = new InputChangingSdkRunner(sourcePath, feedPath, outputRoot);
+        var runner = new InputChangingSdkRunner(sourcePath, feedPath, outputRoot, includedSourcePath: helper,
+            sdkOmitsIncludedSource: sdkOmitsHelper);
         var builder = new FileBasedCsWorkflowBuilder(runner, () => outputRoot);
 
         FileBasedCsBuildResult result = builder.Build(sourcePath, "0.1.0");
 
         Assert.False(result.Succeeded);
+        if (sdkOmitsHelper)
+        {
+            Assert.Equal(WorkflowErrorCodes.ScriptBuildEnvironmentUnsupported, result.ErrorCode);
+            Assert.Contains("Compile set", result.ErrorMessage, StringComparison.Ordinal);
+            Assert.DoesNotContain(runner.Calls, call => call.FirstOrDefault() == "restore");
+            Assert.Null(runner.GeneratedAssemblyPath);
+            Directory.Delete(directory, recursive: true);
+            return;
+        }
+
         Assert.Equal(WorkflowErrorCodes.ScriptFileDirectiveInvalid, result.ErrorCode);
         Assert.Null(result.AssemblyPath);
         Assert.NotNull(runner.GeneratedAssemblyPath);
@@ -613,7 +732,9 @@ public sealed class CsFileInputPreflightTests
         string feedPath,
         string outputRoot,
         bool deleteSourceDuringBuild = false,
-        bool useForeignNuGetCacheInAssets = false) : IFileBasedSdkRunner
+        bool useForeignNuGetCacheInAssets = false,
+        string? includedSourcePath = null,
+        bool sdkOmitsIncludedSource = false) : IFileBasedSdkRunner
     {
         private const string SdkVersion = "10.0.404";
         /// <summary>
@@ -717,7 +838,7 @@ public sealed class CsFileInputPreflightTests
                 }
                 else
                 {
-                    File.AppendAllText(entryPath, Environment.NewLine + "// changed while building");
+                    File.AppendAllText(includedSourcePath ?? entryPath, Environment.NewLine + "// changed while building");
                 }
                 return new FileBasedSdkProcessResult(0, "", "");
             }
@@ -766,6 +887,9 @@ public sealed class CsFileInputPreflightTests
                 },
                 Items = new
                 {
+                    Compile = includedSourcePath is not null && !sdkOmitsIncludedSource
+                        ? new[] { new { FullPath = entryPath }, new { FullPath = includedSourcePath } }
+                        : new[] { new { FullPath = entryPath } },
                     PackageReference = new[]
                     {
                         new { Identity = "Devo6.WorkFlow.Engine", Version = "[0.1.0]" },

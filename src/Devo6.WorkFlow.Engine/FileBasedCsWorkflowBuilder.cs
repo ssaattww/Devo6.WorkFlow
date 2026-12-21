@@ -348,7 +348,6 @@ public sealed class FileBasedCsWorkflowBuilder
             return Failure(WorkflowErrorCodes.ScriptBuildEnvironmentUnsupported, lockSettingsError);
         }
 
-        string sourceHash = ComputeFileHash(fullEntryPath);
         string workingDirectory = Path.GetDirectoryName(fullEntryPath)!;
         string runFileRoot;
         try
@@ -458,11 +457,17 @@ public sealed class FileBasedCsWorkflowBuilder
                 return Failure(WorkflowErrorCodes.ScriptBuildEnvironmentUnsupported, beforeEvaluationSdkError);
             }
 
+            if (!CsFileInputPreflight.SourceInputsMatch(fullEntryPath, preflight.Sources, out string beforeEvaluationSourceError))
+            {
+                return Failure(WorkflowErrorCodes.ScriptFileDirectiveInvalid, beforeEvaluationSourceError);
+            }
+
+            string getItems = preflight.Sources.Count > 1 ? "-getItem:PackageReference,Compile" : "-getItem:PackageReference";
             FileBasedSdkProcessResult evaluationResult;
             try
             {
                 evaluationResult = sdkRunner.Run(
-                    ["build", fullEntryPath, "--no-restore", RestorePackagesPathArgument(sdkRunContext), $"-getProperty:{EffectiveProjectProperties}", "-getItem:PackageReference"],
+                    ["build", fullEntryPath, "--no-restore", RestorePackagesPathArgument(sdkRunContext), $"-getProperty:{EffectiveProjectProperties}", getItems],
                     workingDirectory,
                     cancellationToken,
                     sdkRunContext);
@@ -503,6 +508,11 @@ public sealed class FileBasedCsWorkflowBuilder
                     selectedSdkVersion, expectedSdkSdksPath, "restore", out string beforeRestoreSdkError))
             {
                 return Failure(WorkflowErrorCodes.ScriptBuildEnvironmentUnsupported, beforeRestoreSdkError);
+            }
+
+            if (!CsFileInputPreflight.SourceInputsMatch(fullEntryPath, preflight.Sources, out string beforeRestoreSourceError))
+            {
+                return Failure(WorkflowErrorCodes.ScriptFileDirectiveInvalid, beforeRestoreSourceError);
             }
 
             FileBasedSdkProcessResult restoreResult;
@@ -566,25 +576,6 @@ public sealed class FileBasedCsWorkflowBuilder
                     assetsPath is null ? "The SDK did not produce the expected project.assets.json." : assetsError);
             }
 
-            string postRestoreSourceHash;
-            try
-            {
-                postRestoreSourceHash = ComputeFileHash(fullEntryPath);
-            }
-            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or System.Security.SecurityException or ArgumentException or NotSupportedException)
-            {
-                return Failure(
-                    WorkflowErrorCodes.ScriptFileDirectiveInvalid,
-                    $"The workflow source could not be re-read after restore; the restored assets were discarded: {exception.Message}");
-            }
-
-            if (!string.Equals(sourceHash, postRestoreSourceHash, StringComparison.Ordinal))
-            {
-                return Failure(
-                    WorkflowErrorCodes.ScriptFileDirectiveInvalid,
-                    "The workflow source changed during restore; the restored assets were discarded.");
-            }
-
             if (!SdkSettingsMatch(preflightSdkSettings!, fullEntryPath, preflight.LockFilePath, out string beforeBuildSettingsError))
             {
                 return Failure(WorkflowErrorCodes.ScriptBuildEnvironmentUnsupported, beforeBuildSettingsError);
@@ -594,6 +585,12 @@ public sealed class FileBasedCsWorkflowBuilder
                     selectedSdkVersion, expectedSdkSdksPath, "build", out string beforeBuildSdkError))
             {
                 return Failure(WorkflowErrorCodes.ScriptBuildEnvironmentUnsupported, beforeBuildSdkError);
+            }
+
+            if (!CsFileInputPreflight.SourceInputsMatch(fullEntryPath, preflight.Sources, out string afterRestoreSourceError))
+            {
+                return Failure(WorkflowErrorCodes.ScriptFileDirectiveInvalid,
+                    $"The restored assets were discarded: {afterRestoreSourceError}");
             }
 
             FileBasedSdkProcessResult buildResult;
@@ -643,23 +640,11 @@ public sealed class FileBasedCsWorkflowBuilder
                 return Failure(WorkflowErrorCodes.ScriptBuildEnvironmentUnsupported, afterBuildSdkError);
             }
 
-            string postBuildSourceHash;
-            try
-            {
-                postBuildSourceHash = ComputeFileHash(fullEntryPath);
-            }
-            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or System.Security.SecurityException or ArgumentException or NotSupportedException)
+            if (!CsFileInputPreflight.SourceInputsMatch(fullEntryPath, preflight.Sources, out string afterBuildSourceError))
             {
                 return Failure(
                     WorkflowErrorCodes.ScriptFileDirectiveInvalid,
-                    $"The workflow source could not be re-read after build; the generated assembly was discarded: {exception.Message}");
-            }
-
-            if (!string.Equals(sourceHash, postBuildSourceHash, StringComparison.Ordinal))
-            {
-                return Failure(
-                    WorkflowErrorCodes.ScriptFileDirectiveInvalid,
-                    "The workflow source changed during build; the generated assembly was discarded.");
+                    $"The generated assembly was discarded after build: {afterBuildSourceError}");
             }
 
             string assemblyPath = GetSdkOutputAssemblyPath(fullEntryPath, sdkRunContext.RunFileRoot);
@@ -929,7 +914,8 @@ public sealed class FileBasedCsWorkflowBuilder
             entryPath,
             out error,
             expectedRestorePackagesPath,
-            expectedSdkVersion);
+            expectedSdkVersion,
+            preflight.Sources.Count > 1 ? preflight.Sources : null);
     }
 
     /// <summary>
@@ -944,7 +930,8 @@ public sealed class FileBasedCsWorkflowBuilder
         string entryPath,
         out string error,
         string? expectedRestorePackagesPath = null,
-        string? expectedSdkVersion = null)
+        string? expectedSdkVersion = null,
+        IReadOnlyList<CsFileInputPreflight.SourceInput>? expectedSourcesToCompile = null)
     {
         error = "";
         try
@@ -1084,6 +1071,14 @@ public sealed class FileBasedCsWorkflowBuilder
                 }
             }
 
+            if (expectedSourcesToCompile is not null
+                && (!items.TryGetProperty("Compile", out JsonElement compile)
+                    || !CompileItemsMatch(compile, expectedSourcesToCompile)))
+            {
+                error = "The evaluated Compile set differs from the entry file and its explicit includes.";
+                return false;
+            }
+
             return true;
         }
         catch (Exception exception) when (exception is JsonException or InvalidOperationException or KeyNotFoundException or ArgumentException or NotSupportedException or IOException)
@@ -1091,6 +1086,27 @@ public sealed class FileBasedCsWorkflowBuilder
             error = $"The SDK did not return verifiable effective project data: {exception.Message}";
             return false;
         }
+    }
+
+    /// <summary>SDKがコンパイルに使うファイルと、検査済みの入力を照合します。</summary>
+    private static bool CompileItemsMatch(JsonElement compile, IReadOnlyList<CsFileInputPreflight.SourceInput> sources)
+    {
+        if (compile.ValueKind != JsonValueKind.Array || compile.GetArrayLength() != sources.Count)
+        {
+            return false;
+        }
+
+        HashSet<string> paths = new(sources.Select(source => source.FullPath), CsFileInputPreflight.SourcePathComparer);
+        foreach (JsonElement item in compile.EnumerateArray())
+        {
+            string fullPath = GetProperty(item, "FullPath");
+            if (!Path.IsPathFullyQualified(fullPath) || !paths.Remove(Path.GetFullPath(fullPath)))
+            {
+                return false;
+            }
+        }
+
+        return paths.Count == 0;
     }
 
     /// <summary>

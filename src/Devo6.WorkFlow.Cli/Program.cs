@@ -9,12 +9,12 @@ using YamlDotNet.RepresentationModel;
 namespace Devo6.WorkFlow.Cli;
 
 /// <summary>
-/// .csx workflow の実行と validation を行う command-line entry point を提供します。
+/// エンジン設定の生成、ワークフローの実行と検証を行います。
 /// </summary>
 public static class Program
 {
     /// <summary>
-    /// ヘルプ表示で参照するエンジン既定 YAML の相対パス。
+    /// ヘルプ表示と設定の初期生成で参照する既定 YAML の相対パス。
     /// </summary>
     private const string EngineDefaultsRelativePath = "config/engine.defaults.yaml";
 
@@ -50,6 +50,11 @@ public static class Program
             PrintHelp();
 
             return 0;
+        }
+
+        if (args[0] == "init")
+        {
+            return EngineConfigInitializer.Run(args, GetEngineDefaultsPath(), Console.Error);
         }
 
         if (!TryParse(args, out CliCommand command, out string errorMessage))
@@ -134,6 +139,7 @@ public static class Program
                 return 1;
             }
 
+            using ILoggerFactory? csLoggerFactory = csExecutionOptionsWithConfig.LoggerFactory;
             WorkflowResult csResult = builder.Run(
                 entryPath,
                 effectivePackageVersion,
@@ -141,14 +147,7 @@ public static class Program
                 csExecutionOptionsWithConfig,
                 configPaths,
                 allowedNuGetReferences: command.AllowedNuGetReferences);
-            if (csResult.Succeeded)
-            {
-                Console.WriteLine($"Succeeded: {csResult.EntryName}");
-                return 0;
-            }
-
-            Console.Error.WriteLine($"{csResult.ErrorCode}: {csResult.ErrorMessage}");
-            return 1;
+            return PrintRunResult(csResult, csLoggerFactory);
 #else
             Console.Error.WriteLine(
                 $"{WorkflowErrorCodes.ScriptFileRequiresNet10Host}: a .NET 10 host is required for file-based C# workflow input.");
@@ -205,20 +204,28 @@ public static class Program
             return 1;
         }
 
+        using ILoggerFactory? loggerFactory = executionOptions.LoggerFactory;
         WorkflowResult result = loader.Execute(
             entryPath,
             command.EntryName,
             executionOptions);
 
+        return PrintRunResult(result, loggerFactory);
+    }
+
+    /// <summary>.cs と .csx で実行結果を出力し、保存ログの失敗だけ復旧に使える詳細を優先します。</summary>
+    private static int PrintRunResult(WorkflowResult result, ILoggerFactory? loggerFactory)
+    {
         if (result.Succeeded)
         {
             Console.WriteLine($"Succeeded: {result.EntryName}");
-
             return 0;
         }
 
-        Console.Error.WriteLine($"{result.ErrorCode}: {result.ErrorMessage}");
-
+        string? fileError = (loggerFactory as EngineLoggerFactory)?.FilePreparationError;
+        string? message = fileError is null ? result.ErrorMessage
+            : $"{fileError} To continue with a new log, change Logging.File.NameFormat.";
+        Console.Error.WriteLine($"{result.ErrorCode}: {message}");
         return 1;
     }
 
@@ -228,6 +235,7 @@ public static class Program
     private static void PrintHelp()
     {
         Console.WriteLine("Devo6.WorkFlow CLI");
+        Console.WriteLine(EngineConfigInitializer.Usage);
         Console.WriteLine("Usage: engine run|validate <entry.csx|entry.cs> [--entry Name] [--workflow-config path] [--workflow-set key=value] [--wset key=value] [--engine-config path] [--engine-set key=value] [--eset key=value] [--allow-nuget PackageId,Version] [--locked]");
         Console.WriteLine($"Engine defaults: {GetEngineDefaultsPath()}");
     }
