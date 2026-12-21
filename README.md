@@ -64,6 +64,44 @@ dotnet tool install --global Devo6.WorkFlow.Cli
 dotnet add package Devo6.WorkFlow.Engine
 ```
 
+### .NET 10 で公開版を試す
+
+.NET 10 SDK を使います。以下は NuGet.org のプレリリース版 `0.2.16-pre` で、リポジトリのビルドは不要です。
+
+ファイルベースの `.cs` で新しく始める場合は、[親フローと子フローをそれぞれ実行する例](#ファイルベースのワークフローを複数ファイルに分ける)へ進んでください。親から子を呼ぶ場合も、子だけを起動する場合も `engine run` を使います。
+
+**CLI で既存形式の `.csx` を実行する**
+
+空のフォルダに [最小例](#最小例) の `main.csx` と `appsettings.yaml` を保存し、`input.txt` に `hello` と書きます。同じフォルダで次を実行します。
+
+```bash
+dotnet new tool-manifest
+dotnet tool install Devo6.WorkFlow.Cli --version 0.2.16-pre
+dotnet tool run engine -- validate main.csx --workflow-config appsettings.yaml
+dotnet tool run engine -- run main.csx --workflow-config appsettings.yaml
+```
+
+検証に成功すると `Validation succeeded.` が表示されます。実行後の `output.txt` には `HELLO` が入ります。ファイルベースの `.cs` を実行する場合は、[親フローと子フローの例](#ファイルベースのワークフローを複数ファイルに分ける)を参照してください。`.cs` も `engine run` を使います。
+
+**C# プロジェクトから Engine を参照する**
+
+CLI ではなく、アプリから公開 API を使う場合は、コンソールプロジェクトに参照用パッケージを追加します。
+
+```bash
+dotnet new console -n Demo -f net10.0
+dotnet package add Devo6.WorkFlow.Engine --version 0.2.16-pre --project Demo/Demo.csproj
+```
+
+`Demo/Program.cs` を次の内容に置き換えます。
+
+```csharp
+using Devo6.WorkFlow.Engine;
+
+Console.WriteLine(typeof(CompositeStep).FullName);
+```
+
+`dotnet run --project Demo/Demo.csproj` で `Devo6.WorkFlow.Engine.CompositeStep` と表示されれば、参照できています。このコマンドは `Demo.csproj` を実行するもので、ワークフロー定義の起動には使いません。
+
 ## ファイルベースのワークフローを複数ファイルに分ける
 
 [サンプル](samples/file-based-include/)は、親フロー [`flow.cs`](samples/file-based-include/flow.cs) と、挨拶を作って表示する子フロー [`Greeting.cs`](samples/file-based-include/Greeting.cs) に分かれています。親は次の1行で子の定義を読み込み、子フローの結果を受け取ります。同じ `Greeting.cs` を直接指定すると、子フローだけを実行できます。
