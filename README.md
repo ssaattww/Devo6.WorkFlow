@@ -66,10 +66,10 @@ dotnet add package Devo6.WorkFlow.Engine
 
 ## ファイルベースのワークフローを複数ファイルに分ける
 
-[サンプル](samples/file-based-include/)は、入口の [`flow.cs`](samples/file-based-include/flow.cs) と処理を実装する [`Steps/GreetingStep.cs`](samples/file-based-include/Steps/GreetingStep.cs) に分かれています。入口に次の1行を書きます。
+[サンプル](samples/file-based-include/)は、入口の [`flow.cs`](samples/file-based-include/flow.cs) と、普通の C# メソッドを置く [`Greeting.cs`](samples/file-based-include/Greeting.cs) に分かれています。入口に次の1行を書きます。
 
 ```csharp
-#:include Steps/GreetingStep.cs
+#:include Greeting.cs
 ```
 
 3つ以上のファイルに分ける場合も、含めるファイルを入口に1行ずつ並べます。パスは入口からの相対パスで、区切りは `/` です。空白、ワイルドカード、上位ディレクトリの指定は使えません。`#:package` などの指定は入口にまとめます。
@@ -91,7 +91,13 @@ cd "$sample"
 ./tool/engine run flow.cs
 ```
 
-`validate` は処理を実行しません。`run` は `GreetingStep` を呼び出し、`hello from file-based workflow` と表示します。どちらも渡すのは入口の `flow.cs` だけです。`dotnet run` は使いません。
+`flow.cs` の `GreetingStep.Execute` から、別ファイルのメソッドを直接呼びます。`Greeting` をステップとして登録する必要はありません。
+
+```csharp
+string message = Greeting.CreateMessage("file-based workflow");
+```
+
+`validate` は処理を実行しません。`run` は `GreetingStep` を実行し、`hello from file-based workflow` と表示します。どちらも渡すのは入口の `flow.cs` だけです。`dotnet run` は使いません。
 
 この例の `0.1.0` は、このリポジトリから作成したローカルパッケージの版です。サンプルの `devo6.nuget.lock.yaml` は、`flow.cs` の指定版と `NuGet.Config` の参照元に対応しています。別の版や参照元を使う場合は、CLI・入口のパッケージ指定・ロック内容を揃えてください。
 
