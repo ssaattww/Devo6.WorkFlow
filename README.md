@@ -100,6 +100,8 @@ dotnet tool install Devo6.WorkFlow.Cli --version 0.2.16-pre --framework net10.0 
 
 ## 既存の `.csx` の参考例
 
+以下の `engine` コマンドは、[導入](#導入)の手順で CLI をグローバルに導入してから実行します。
+
 ### 複数フォルダに分ける
 
 `samples/multi-folder-composite/main.csx` は、参照用 NuGet パッケージを `#r "nuget: Devo6.WorkFlow.Engine, 0.1.0"`、YAML 解析器を `#r "nuget: YamlDotNet, 16.3.0"` で参照し、別フォルダにある Step を `#load` します。内側 `CompositeStep` は YAML 前付け付き文書を読み込み、付加情報と本文の分離、本文整形、統計作成、保存内容作成を担当します。外側 `CompositeStep` は内側の結果を受け取り、保存 Step を呼びます。
@@ -307,15 +309,15 @@ var Main = CompositeStep.Define("Main")
 
 ## エンジン設定の初期生成
 
-ログ出力などの既定値を変えたいときは、作業フォルダで `engine init` を実行します。CLI に同梱された `config/engine.defaults.yaml` と同じ内容の `engine.yaml` を生成します。
+ログ出力などの既定値を変えたいときは、[.NET 10 のサンプル](#net-10-で-yaml-設定を読むファイルベースのフローを実行する)をコピーして CLI を導入したフォルダで、次を実行します。CLI に同梱された `config/engine.defaults.yaml` と同じ内容の `engine.yaml` を生成します。
 
 ```bash
-engine init
+./tool/engine init
 # engine.yaml を編集してから、同じフォルダの親フローを実行
-engine run ./flow.cs --workflow-config appsettings.yaml --engine-config ./engine.yaml
+./tool/engine run ./flow.cs --workflow-config appsettings.yaml --engine-config ./engine.yaml
 ```
 
-別の場所に生成するには `engine init --directory ./workflow` のように、既存のフォルダを指定します。`--directory` は現在の作業フォルダ、`--engine-config` は Entry のあるフォルダを基準にします。実行時は、生成したファイルを `--engine-config` に明示します。
+別の場所に生成するには `./tool/engine init --directory ./workflow` のように、既存のフォルダを指定します。`--directory` は現在の作業フォルダ、`--engine-config` は Entry のあるフォルダを基準にします。実行時は、生成したファイルを `--engine-config` に明示します。
 
 生成先の条件は[実行と設定の制約](#実行と設定の制約)を参照してください。
 
@@ -333,7 +335,7 @@ engine run ./flow.cs --workflow-config appsettings.yaml --engine-config ./engine
 
 `validate` は実行前の確認に使います。たとえば `.csx` では、入口ファイル、Entry、`#load`、参照、コンパイル、設定パスを確認します。設定値は `run` でワークフローを実行する際に検証します。
 
-Config の一部は `--workflow-set` または短縮名の `--wset` で上書きできます。以下は、上の `.csx` 参考例で複数の Step に設定を割り当てた場合の指定です。
+Config の一部は `--workflow-set` または短縮名の `--wset` で上書きできます。以下は、[既存の `.csx` の参考例](#既存の-csx-の参考例)で複数の Step に設定を割り当てた場合の指定です。
 
 ```bash
 engine run main.csx --workflow-config appsettings.yaml --workflow-set Convert.ToUpper=false
