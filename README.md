@@ -23,7 +23,7 @@ Step は `IStep<TOut>` または `IAsyncStep<TOut>` を実装します。Step �
 
 ## 必要な環境
 
-.NET SDK 8 以降を用意します。`dotnet` CLI を使って、ツールの導入・更新、パッケージの作成、`.csx` の実行と検証を行います。ファイルベースの `.cs` の条件は[ファイルベースの制約](#ファイルベースの制約)を参照してください。
+公開版の CLI で `.csx` を使う場合は .NET SDK 8 以降を用意します。リポジトリからパッケージを作成する場合は .NET 10 SDK を使います。ファイルベースの `.cs` の条件は[ファイルベースの制約](#ファイルベースの制約)を参照してください。
 
 NuGet を利用する場合は、パッケージ参照元に接続できる環境を用意します。
 
@@ -446,7 +446,7 @@ NuGet script パッケージは `dotnet-script` 互換の形式で読み込め�
 #load "nuget: Simple.Targets.Csx, 6.0.0"
 ```
 
-依存関係を固定する場合は、ワークフローのルートに `devo6.nuget.lock.yaml` を置き、`--locked` を指定します。ロックファイルには、直接参照、解決済み依存関係、`targetFramework`、実行時識別子、`Dotnet.Script.Core` のバージョンを記録します。
+NuGet を参照する `.csx` の依存関係を固定する場合は、ワークフローのルートに `devo6.nuget.lock.yaml` を置き、`--locked` を指定します。ロックファイルには、直接参照、解決済み依存関係、`targetFramework`、実行時識別子、`Dotnet.Script.Core` のバージョンを記録します。
 
 ## 制約
 
@@ -458,7 +458,7 @@ NuGet script パッケージは `dotnet-script` 互換の形式で読み込め�
 | 起動 | 親・子ともにワークフローの起動には `engine run` を使います。 |
 | `#:include` のパス | 入口ファイルからの相対パスを `/` 区切りで指定します。空白、ワイルドカード、上位ディレクトリの指定は対象外です。 |
 | 子ファイル | `#:include` は入口だけに記述します。子に記述する `#:property` と `#:package` は、親と同じ行に揃えます。 |
-| パッケージ | 版や参照元を変える場合は、CLI・入口のパッケージ指定・`devo6.nuget.lock.yaml`・`NuGet.Config` を揃えます。 |
+| パッケージ | 入口と同じフォルダに `devo6.nuget.lock.yaml` を置き、`verifyPackageSources: true` を指定します。版や参照元を変える場合は、CLI・入口のパッケージ指定・ロックファイル・`NuGet.Config` を揃えます。 |
 
 ### 実行と設定の制約
 
@@ -466,7 +466,7 @@ NuGet script パッケージは `dotnet-script` 互換の形式で読み込め�
 | --- | --- |
 | 設定ファイル | YAML の用途は実行時の設定です。ワークフローは C# で定義し、Step は `StepContext` から設定を取得します。 |
 | `engine init` | 設定ファイルの生成専用です。生成先はハードリンクに対応した既存フォルダを指定します。既存の `engine.yaml` は上書き対象外です。 |
-| エンジン設定の読み込み | `--engine-config` で指定したファイルを、入口のディレクトリを基準に読み込みます。 |
+| エンジン設定の読み込み | `--engine-config` を省略すると CLI 同梱の既定設定を使います。`engine init` で生成したファイルは、`--engine-config` に明示して読み込みます。相対パスの基準は入口のディレクトリです。 |
 | ワークフロー設定 | 既定の YAML で設定を構成できない Entry では `--workflow-config` が必要です。設定が不足すると最初の Step より前に失敗します。 |
 | `validate` と `run` | `validate` は設定パスの存在まで確認します。設定値の型変換、CLI からの上書き、値の検証は `run` が担当します。 |
 
@@ -477,8 +477,8 @@ NuGet script パッケージは `dotnet-script` 互換の形式で読み込め�
 | ローカル `#load` | 相対パス・絶対パスともにワークフローのルート配下が対象です。循環読み込みは検証エラーです。 |
 | アセンブリとファイル参照 | 明示的に許可した参照が対象です。 |
 | NuGet 参照元 | `NuGet.config` などの通常の NuGet 設定を使います。`--allow-nuget PackageId,Version` を指定すると、直接参照を指定一覧に限定します。 |
-| NuGet ロック | `#r "nuget: ..."` と `#load "nuget: ..."` はロックファイルがある場合に照合します。差異があれば検証・実行前に失敗します。`--locked` を指定した場合はロックファイルが必須です。 |
-| 参照元の照合 | `verifyPackageSources: true` を指定した場合は、`packageSources` と実際の参照元を順序によらず照合します。 |
+| `.csx` の NuGet ロック | `#r "nuget: ..."` と `#load "nuget: ..."` はロックファイルがある場合に照合します。差異があれば検証・実行前に失敗します。NuGet を参照する `.csx` に `--locked` を指定すると、ロックファイルが必須です。 |
+| `.csx` の参照元の照合 | `verifyPackageSources: true` を指定した場合は、`packageSources` と実際の参照元を順序によらず照合します。 |
 
 ### 現行契約外
 
