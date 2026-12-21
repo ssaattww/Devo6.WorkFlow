@@ -365,6 +365,9 @@ internal static class CsFileInputPreflight
     }
 
     /// <summary>検査したソースのパスと内容の指紋です。</summary>
+    /// <param name="FullPath">ソースファイルの絶対パスです。</param>
+    /// <param name="RelativePath">起点ファイルからの相対パスです。起点ファイル自体の場合は null です。</param>
+    /// <param name="Fingerprint">入力検査時点のソース内容の指紋です。</param>
     internal readonly record struct SourceInput(string FullPath, string? RelativePath, string Fingerprint);
 
     /// <summary>
