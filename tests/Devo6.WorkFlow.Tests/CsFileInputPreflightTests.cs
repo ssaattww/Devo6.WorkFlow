@@ -41,6 +41,38 @@ public sealed class CsFileInputPreflightTests
         }
     }
 
+    /// <summary>親と同じビルド指定を繰り返す子を、親・子どちらの入口からも受理します。</summary>
+    [Fact]
+    public void PreflightAcceptsMatchingChildDirectivesFromEitherEntry()
+    {
+        string entry = CreateFileBasedSource("#:include Greeting.cs\n#:package Example@[1.0.0]");
+        string directory = Path.GetDirectoryName(entry)!;
+        try
+        {
+            string child = Path.Combine(directory, "Greeting.cs");
+            File.WriteAllText(child, """
+                #:package Example@[1.0.0]
+                #:property OutputType=Library
+                #:property TargetFramework=net10.0
+                #:property PublishAot=false
+                #:package Devo6.WorkFlow.Engine@[0.1.0]
+                """);
+            File.WriteAllText(Path.Combine(directory, "devo6.nuget.lock.yaml"), "version: 1\n");
+
+            var parentResult = CsFileInputPreflight.Validate(entry, "net10.0");
+            var childResult = CsFileInputPreflight.Validate(child, "net10.0");
+
+            Assert.True(parentResult.Succeeded, parentResult.ErrorMessage);
+            Assert.True(childResult.Succeeded, childResult.ErrorMessage);
+            Assert.Equal(new[] { entry, child }, parentResult.Sources.Select(source => source.FullPath));
+            Assert.Equal(child, Assert.Single(childResult.Sources).FullPath);
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
     /// <summary>指定外の参照や補助ファイルに書かれた別の指定は拒否します。</summary>
     [Theory]
     [InlineData("#:include ../Helper.cs")]
@@ -52,6 +84,11 @@ public sealed class CsFileInputPreflightTests
     [InlineData("#:include main.cs")]
     [InlineData("#:include Helper.cs\n#:include Helper.cs")]
     [InlineData("#:include Helper.cs", "#:package Test@[1.0.0]")]
+    [InlineData("#:include Helper.cs", "#:package Devo6.WorkFlow.Engine@[0.2.0]")]
+    [InlineData("#:include Helper.cs", "#:property OutputType=Exe")]
+    [InlineData("#:include Helper.cs", "#:property RuntimeIdentifier=linux-x64")]
+    [InlineData("#:include Helper.cs", " #:property PublishAot=false")]
+    [InlineData("#:include Helper.cs", "#:property PublishAot=false\n#:property PublishAot=false")]
     [InlineData("#:include Helper.cs", "#:include Nested.cs")]
     public void PreflightRejectsUnsupportedIncludes(string directive, string helper = "internal class Helper { }")
     {

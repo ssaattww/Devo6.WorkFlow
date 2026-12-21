@@ -179,6 +179,8 @@ internal static class CsFileInputPreflight
         packageReferences = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         sources = [];
         var properties = new Dictionary<string, string>(StringComparer.Ordinal);
+        var entryBuildDirectives = new HashSet<string>(StringComparer.Ordinal);
+        var includes = new List<string>();
         var paths = new HashSet<string>(SourcePathComparer) { entryPath };
         if (!TryReadSource(entryPath, relativePath: null, out SourceInput entry, out byte[] entryBytes, out error))
         {
@@ -220,6 +222,7 @@ internal static class CsFileInputPreflight
                     return false;
                 }
 
+                entryBuildDirectives.Add(directive.TrimEnd());
                 continue;
             }
 
@@ -238,6 +241,7 @@ internal static class CsFileInputPreflight
                     return false;
                 }
 
+                entryBuildDirectives.Add(directive.TrimEnd());
                 continue;
             }
 
@@ -259,22 +263,7 @@ internal static class CsFileInputPreflight
                     return false;
                 }
 
-                if (!TryReadSource(entryPath, relativePath, out SourceInput include, out byte[] includeBytes, out error))
-                {
-                    return false;
-                }
-
-                using var includeReader = new StreamReader(new MemoryStream(includeBytes));
-                while (includeReader.ReadLine() is { } includeLine)
-                {
-                    if (includeLine.TrimStart().StartsWith("#:", StringComparison.Ordinal))
-                    {
-                        error = $"File-based directives must be in the entry file, not in {relativePath}.";
-                        return false;
-                    }
-                }
-
-                sources.Add(include);
+                includes.Add(relativePath);
                 continue;
             }
 
@@ -300,6 +289,28 @@ internal static class CsFileInputPreflight
         {
             error = "A fixed-version Devo6.WorkFlow.Engine package directive is required.";
             return false;
+        }
+
+        foreach (string relativePath in includes)
+        {
+            if (!TryReadSource(entryPath, relativePath, out SourceInput include, out byte[] includeBytes, out error))
+            {
+                return false;
+            }
+
+            var permittedDirectives = new HashSet<string>(entryBuildDirectives, StringComparer.Ordinal);
+            using var includeReader = new StreamReader(new MemoryStream(includeBytes));
+            while (includeReader.ReadLine() is { } includeLine)
+            {
+                if (includeLine.TrimStart().StartsWith("#:", StringComparison.Ordinal)
+                    && !permittedDirectives.Remove(includeLine.TrimEnd()))
+                {
+                    error = $"An included file may repeat only the entry file's build directives once each: {relativePath}: {includeLine}";
+                    return false;
+                }
+            }
+
+            sources.Add(include);
         }
 
         return true;

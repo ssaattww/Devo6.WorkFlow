@@ -97,3 +97,4 @@
 | T93 | 検証完了 | 課題 #18 の `engine init` で、同梱した共通設定だけを既存の作業先に生成する。 | 入力と生成先を確認し、書込み後に既存名を置換せず確定する。配布物で競合・中断時の安全性と生成後の `run` を確かめる。 | `doc/issue-18-engine-config-init-design.md` の T-01 ～ T-13。[検証記録](reports/issue-18-pr31-engine-init-implementation-20261215.md) |
 | T94 | 検証完了 | 課題 #33 の公開前検査で生成品と外部依存の取得先を分ける。 | 生成した CLI の起動と Engine の参照ビルドが .NET 8 と 10 の両方で成功する。 | 変更提案 #35。空のキャッシュで4組が成功し、生成品や依存が不適切な5件は停止した。[検証記録](reports/issue-33-reference-package-install.md)。 |
 | T95 | 検証完了 | 課題 #37 のファイル分割に対応する。 | 入口から補助ファイルを指定し、既存の検証と実行で使用できる。 | [設計](doc/issue-37-file-based-include.md)、[複数ファイルの例](samples/file-based-include/) |
+| T96 | 実施中 | 課題 #39 で、ファイルを分けた親と子を単独で実行する。 | 既存の実行コマンドで親子を個別に実行でき、別の依存や再帰的な取り込みを拒否する。 | [設計](doc/issue-39-nested-file-based-flow.md)、[変更提案 #40](https://github.com/ssaattww/Devo6.WorkFlow/pull/40) |

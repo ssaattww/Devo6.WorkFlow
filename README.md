@@ -66,13 +66,13 @@ dotnet add package Devo6.WorkFlow.Engine
 
 ## ファイルベースのワークフローを複数ファイルに分ける
 
-[サンプル](samples/file-based-include/)は、入口の [`flow.cs`](samples/file-based-include/flow.cs) と、普通の C# メソッドを置く [`Greeting.cs`](samples/file-based-include/Greeting.cs) に分かれています。入口に次の1行を書きます。
+[サンプル](samples/file-based-include/)は、親フロー [`flow.cs`](samples/file-based-include/flow.cs) と、挨拶を作って表示する子フロー [`Greeting.cs`](samples/file-based-include/Greeting.cs) に分かれています。親は次の1行で子の定義を読み込み、子フローの結果を受け取ります。同じ `Greeting.cs` を直接指定すると、子フローだけを実行できます。
 
 ```csharp
 #:include Greeting.cs
 ```
 
-3つ以上のファイルに分ける場合も、含めるファイルを入口に1行ずつ並べます。パスは入口からの相対パスで、区切りは `/` です。空白、ワイルドカード、上位ディレクトリの指定は使えません。`#:package` などの指定は入口にまとめます。
+3つ以上のファイルに分ける場合も、含めるファイルを入口に1行ずつ並べます。パスは入口からの相対パスで、区切りは `/` です。空白、ワイルドカード、上位ディレクトリの指定は使えません。子を単独で起動するための `#:property` と `#:package` は親と同じ行を子にも書きます。子から新しい設定や依存先を追加したり、さらに `#:include` したりすることはできません。
 
 ### サンプルを動かす
 
@@ -89,15 +89,11 @@ dotnet tool install Devo6.WorkFlow.Cli --version 0.1.0 --framework net10.0 \
 cd "$sample"
 ./tool/engine validate flow.cs
 ./tool/engine run flow.cs
+./tool/engine validate Greeting.cs --entry Greeting
+./tool/engine run Greeting.cs --entry Greeting
 ```
 
-`flow.cs` の `GreetingStep.Execute` から、別ファイルのメソッドを直接呼びます。`Greeting` をステップとして登録する必要はありません。
-
-```csharp
-string message = Greeting.CreateMessage("file-based workflow");
-```
-
-`validate` は処理を実行しません。`run` は `GreetingStep` を実行し、`hello from file-based workflow` と表示します。どちらも渡すのは入口の `flow.cs` だけです。`dotnet run` は使いません。
+`validate` は処理を実行しません。親を `run` すると、子が `hello from file-based workflow` を表示した後、親が `Main received: hello from file-based workflow` を表示します。子を直接 `run` すると、最初の1行だけを表示します。どちらも `engine run` を使います。
 
 この例の `0.1.0` は、このリポジトリから作成したローカルパッケージの版です。サンプルの `devo6.nuget.lock.yaml` は、`flow.cs` の指定版と `NuGet.Config` の参照元に対応しています。別の版や参照元を使う場合は、CLI・入口のパッケージ指定・ロック内容を揃えてください。
 

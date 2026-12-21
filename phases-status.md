@@ -51,3 +51,4 @@
 | P42 | 検証完了 | 課題 #18 の共通設定を初期生成する。 | T93 の生成、非上書き、実行との分離を配布物で確認する。 | `doc/issue-18-engine-config-init-design.md`、変更提案 #31。[検証記録](reports/issue-18-pr31-engine-init-implementation-20261215.md) |
 | P43 | 実施中 | 課題 #33 の公開前検査を直す。 | T94 の結果と変更提案 #35 の最終差分を確認し、独立点検を終える。 | [生成品の検証と通常点検](reports/issue-33-reference-package-install.md)を実施。最終差分の点検と独立点検は未完了。公開は対象外。 |
 | P44 | 検証完了 | ファイルベースのワークフローを複数ファイルに分ける。 | T95 の対応と利用手順を確認する。 | [設計](doc/issue-37-file-based-include.md)、[複数ファイルの例](samples/file-based-include/) |
+| P45 | 実施中 | 子フローを親の一部としても単独でも使えるようにする。 | T96 の実装、親子の個別実行、既存入力形式の回帰、独立点検を確認する。 | [設計](doc/issue-39-nested-file-based-flow.md)、[複数ファイルの例](samples/file-based-include/) |

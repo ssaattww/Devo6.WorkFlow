@@ -7,21 +7,20 @@
 using Devo6.WorkFlow.Abstractions;
 using Devo6.WorkFlow.Engine;
 
+/// <summary>子フローの結果を受け取る親フローです。</summary>
 [WorkflowEntry("Main")]
 public sealed class MainWorkflow : IWorkflowEntryProvider
 {
-    public IWorkflowEntry Create() =>
-        CompositeStep.Define("Main").Run<GreetingStep, string>();
-}
-
-/// <summary>別ファイルのメソッドを呼んで挨拶を表示するステップです。</summary>
-public sealed class GreetingStep : IStep<string>
-{
     /// <inheritdoc />
-    public string Execute(StepInput input)
+    public IWorkflowEntry Create()
     {
-        string message = Greeting.CreateMessage("file-based workflow");
-        System.Console.WriteLine(message);
-        return message;
+        CompositeStep<string> greeting = GreetingWorkflow.Define();
+        return CompositeStep.Define("Main")
+            .RunAsync("RunGreeting", greeting.ExecuteAsync)
+            .Run("ShowResult", message =>
+            {
+                System.Console.WriteLine($"Main received: {message}");
+                return message;
+            });
     }
 }
