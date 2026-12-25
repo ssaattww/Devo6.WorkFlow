@@ -245,8 +245,10 @@ public sealed class FileBasedCsWorkflowBuilderLifecycleTests
     /// <summary>
     /// 正常な Run の後にだけ SDK session を削除します。
     /// </summary>
-    [Fact(DisplayName = "successful workflow execution removes its SDK session")]
-    public void SuccessfulRunRemovesSdkSession()
+    [Theory(DisplayName = "successful workflow execution removes its SDK session with or without a lock")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void SuccessfulRunRemovesSdkSession(bool hasLock)
     {
         using var fixture = new BuilderFixture("""
             using Devo6.WorkFlow.Engine;
@@ -257,7 +259,15 @@ public sealed class FileBasedCsWorkflowBuilderLifecycleTests
             }
             """);
 
+        if (!hasLock)
+        {
+            File.Delete(fixture.LockPath);
+        }
+
+        WorkflowValidationResult validation = fixture.Builder.Validate(fixture.EntryPath, "0.1.0");
+        Assert.True(validation.Succeeded, string.Join(Environment.NewLine, validation.Errors.Select(error => error.Message)));
         WorkflowResult result = fixture.Builder.Run(fixture.EntryPath, "0.1.0");
+        Assert.Equal(hasLock, File.Exists(fixture.LockPath));
 
         Assert.True(result.Succeeded,
             $"{result.ErrorCode}: {result.ErrorMessage}; generated={fixture.Runner.GeneratedAssemblyPath}; exists={File.Exists(fixture.Runner.GeneratedAssemblyPath)}");

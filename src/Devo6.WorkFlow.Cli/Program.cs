@@ -72,7 +72,8 @@ public static class Program
             CsFileInputPreflight.PreflightResult preflight = CsFileInputPreflight.Validate(
                 entryPath,
                 hostTargetFramework ?? CsFileInputPreflight.CurrentHostTargetFramework,
-                command.AllowedNuGetReferences);
+                command.AllowedNuGetReferences,
+                command.RequireNuGetLock);
             if (!preflight.Succeeded)
             {
                 Console.Error.WriteLine($"{preflight.ErrorCode}: {preflight.ErrorMessage}");
@@ -113,7 +114,9 @@ public static class Program
                     effectivePackageVersion,
                     command.EntryName,
                     configPaths,
-                    allowedNuGetReferences: command.AllowedNuGetReferences);
+                    cancellationToken: default,
+                    allowedNuGetReferences: command.AllowedNuGetReferences,
+                    requireNuGetLock: command.RequireNuGetLock);
                 return PrintValidationResult(validationResult);
             }
 
@@ -146,7 +149,9 @@ public static class Program
                 command.EntryName,
                 csExecutionOptionsWithConfig,
                 configPaths,
-                allowedNuGetReferences: command.AllowedNuGetReferences);
+                cancellationToken: default,
+                allowedNuGetReferences: command.AllowedNuGetReferences,
+                requireNuGetLock: command.RequireNuGetLock);
             return PrintRunResult(csResult, csLoggerFactory);
 #else
             Console.Error.WriteLine(

@@ -17,7 +17,7 @@
 
 Step は `IStep<TOut>` または `IAsyncStep<TOut>` を実装します。Step 間の値は `Produce` や `StoreAs` で明示的に渡し、Step は必要な値を `StepInput` から取得します。Step の設定は、対象 Step の実行直前に `StepContext` に登録されます。
 
-- **.NET 10 で始める**：[YAML を使って親フローと子フローを実行する](#net-10-で-yaml-設定を読むファイルベースのフローを実行する)
+- **.NET 10 で始める**：[C# ファイルだけで実行する](#net-10-でファイルベースのフローを実行する)／[YAML を使って親フローと子フローを実行する](#net-10-で-yaml-設定を読むファイルベースのフローを実行する)
 - **既存の `.csx` を使う**：[複数フォルダのサンプル](samples/multi-folder-composite/README.md)
 - **実行条件を確認する**：[制約](#制約)
 
@@ -63,6 +63,43 @@ dotnet tool install --global Devo6.WorkFlow.Cli
 dotnet add package Devo6.WorkFlow.Engine
 ```
 
+## .NET 10 でファイルベースのフローを実行する
+
+最小構成は `flow.cs` 1ファイルです。CLI と同じ版を `#:package` で参照します。以下は本機能を含む版の例です。この版を導入します。CLI が導入済みなら同じ版に更新します。
+
+```bash
+dotnet tool install --global Devo6.WorkFlow.Cli --version 0.3.2-pre --framework net10.0
+# 導入済みの場合
+dotnet tool update --global Devo6.WorkFlow.Cli --version 0.3.2-pre --framework net10.0
+```
+
+```csharp
+#:property OutputType=Library
+#:property TargetFramework=net10.0
+#:property PublishAot=false
+#:package Devo6.WorkFlow.Engine@[0.3.2-pre]
+
+using Devo6.WorkFlow.Engine;
+
+[WorkflowEntry("Main")]
+public sealed class MainWorkflow : IWorkflowEntryProvider
+{
+    public IWorkflowEntry Create() =>
+        CompositeStep.Define("Main").Run<int>("Hello", _ =>
+        {
+            System.Console.WriteLine("Hello");
+            return 0;
+        });
+}
+```
+
+```bash
+engine validate flow.cs
+engine run flow.cs
+```
+
+SDK と CLI を導入済みなら、通常起動にはロックファイル、`NuGet.Config`、`global.json`、YAML 設定の作成は不要です。NuGet は通常の参照元を使います。SDK の版や取得元を固定したい場合、必要に応じて設定を追加します。
+
 ## .NET 10 で YAML 設定を読むファイルベースのフローを実行する
 
 [サンプル](samples/file-based-include/)では、親の [`flow.cs`](samples/file-based-include/flow.cs) が `#:include Greeting.cs` で[子フロー](samples/file-based-include/Greeting.cs)を読み込みます。親から子を呼ぶときも子だけを起動するときも、同じ [`appsettings.yaml`](samples/file-based-include/appsettings.yaml) を使います。
@@ -77,7 +114,7 @@ Message: hello from YAML
 sample=$(mktemp -d)
 cp -R samples/file-based-include/. "$sample/"
 cd "$sample"
-dotnet tool install Devo6.WorkFlow.Cli --version 0.3.0 --framework net10.0 --tool-path ./tool
+dotnet tool install Devo6.WorkFlow.Cli --version 0.3.2-pre --framework net10.0 --tool-path ./tool
 ```
 
 **親から子を呼ぶ**
@@ -96,7 +133,7 @@ dotnet tool install Devo6.WorkFlow.Cli --version 0.3.0 --framework net10.0 --too
 ./tool/engine run Greeting.cs --entry Greeting --workflow-config appsettings.yaml
 ```
 
-子の挨拶だけを表示します。たとえば YAML の `Message` を `こんにちは` に書き換えると、どちらの起動方法でも子の挨拶が `こんにちは` に変わります。選んだ入口の `WithConfig<GreetingSettings>()` が設定の型を指定し、子は `input.Context.Get<GreetingSettings>().Message` を読みます。
+子の挨拶だけを表示します。子に固有の NuGet パッケージは、子自身に `#:package PackageId@[Version]` を記述します。親から呼ぶ場合も、子を単独で実行する場合も、子の指定が復元対象になります。親子で同一 ID を使う場合は同じ版を指定します。たとえば YAML の `Message` を `こんにちは` に書き換えると、どちらの起動方法でも子の挨拶が `こんにちは` に変わります。選んだ入口の `WithConfig<GreetingSettings>()` が設定の型を指定し、子は `input.Context.Get<GreetingSettings>().Message` を読みます。
 
 ## 既存の `.csx` の参考例
 
@@ -402,7 +439,7 @@ NuGet script パッケージは `dotnet-script` 互換の形式で読み込め�
 
 参照元には通常の NuGet 設定を使います。直接参照するパッケージを限定する場合は `--allow-nuget PackageId,Version` を指定します。
 
-ワークフローのルートに `devo6.nuget.lock.yaml` があれば、`#r "nuget: ..."` と `#load "nuget: ..."` の依存関係を照合します。差異があると検証・実行前に失敗します。NuGet 参照のあるフローでロックファイルを必須にするには `--locked` を指定します。
+既定ではロックファイルを用意せずに実行できます。ワークフローの入口と同じフォルダに `devo6.nuget.lock.yaml` を置くと、依存関係を照合します。NuGet 参照のあるフローでロックファイルを必須にするには `--locked` を指定します。ファイルベースでは親の `#:package` と include 先の `#:package` の和集合を直接参照として照合します。子を単独で起動するときはその子の参照を照合します。
 
 ロックファイルには、直接参照、解決済み依存関係、`targetFramework`、実行時識別子、`Dotnet.Script.Core` の版を記録します。`verifyPackageSources: true` を指定すると、`packageSources` と実際の参照元を順序によらず照合します。
 
@@ -414,8 +451,8 @@ NuGet script パッケージは `dotnet-script` 互換の形式で読み込め�
 | --- | --- |
 | SDK | このサンプルは .NET SDK 10.0.404 以降の 10.0.4xx が対象です。 |
 | `#:include` のパス | 入口ファイルからの相対パスを `/` 区切りで指定します。空白、ワイルドカード、上位ディレクトリの指定は対象外です。 |
-| 子ファイル | `#:include` は入口だけに記述します。子に記述する `#:property` と `#:package` は、親と同じ内容に揃えます。 |
-| パッケージ | 入口と同じフォルダに `devo6.nuget.lock.yaml` を置き、`verifyPackageSources: true` を指定します。版や参照元を変える場合は、CLI・入口のパッケージ指定・ロックファイル・`NuGet.Config` を揃えます。 |
+| 子ファイル | `#:include` は入口だけに記述します。子に記述する `#:property` は親と同じ内容に揃えます。子固有の `#:package` を指定できます。同一 ID は同じ固定版に揃えます。 |
+| パッケージ | Engine の参照版は CLI と同じ固定版にします。ロックを使う場合は `verifyPackageSources: true` を指定し、入口と include 先の直接参照、推移依存、取得元を記録します。 |
 
 ### `.csx` の読み込みの制約
 

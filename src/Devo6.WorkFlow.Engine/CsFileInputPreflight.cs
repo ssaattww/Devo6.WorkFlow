@@ -10,7 +10,7 @@ namespace Devo6.WorkFlow.Engine;
 /// </summary>
 internal static class CsFileInputPreflight
 {
-    private const string RequiredLockFileName = "devo6.nuget.lock.yaml";
+    private const string LockFileName = "devo6.nuget.lock.yaml";
     private static readonly Regex PackageDirective = new(
         @"^#:package\s+(?<id>[A-Za-z0-9][A-Za-z0-9._-]*)@\[(?<version>[^\]]+)\]\s*$",
         RegexOptions.CultureInvariant | RegexOptions.Compiled);
@@ -41,7 +41,7 @@ internal static class CsFileInputPreflight
     }
 
     /// <summary>
-    /// 入力ホスト、file-based directive、および必須 lock file の存在を検査します。
+    /// 入力ホスト、file-based directive、および明示指定時の lock file の存在を検査します。
     /// </summary>
     internal static PreflightResult Validate(string entryPath, string? hostTargetFramework)
     {
@@ -49,12 +49,13 @@ internal static class CsFileInputPreflight
     }
 
     /// <summary>
-    /// Input, exact NuGet references, allowed references, and mandatory lock file を restore 前に検査します。
+    /// Input, exact NuGet references, allowed references, and explicitly required lock file を restore 前に検査します。
     /// </summary>
     internal static PreflightResult Validate(
         string entryPath,
         string? hostTargetFramework,
-        IReadOnlyList<CsxNuGetReference>? allowedNuGetReferences)
+        IReadOnlyList<CsxNuGetReference>? allowedNuGetReferences,
+        bool requireNuGetLock = false)
     {
         if (!IsNet10(hostTargetFramework))
         {
@@ -96,8 +97,8 @@ internal static class CsFileInputPreflight
             return PreflightResult.Failure(WorkflowErrorCodes.ScriptBuildEnvironmentUnsupported, environmentError);
         }
 
-        string lockPath = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(entryPath))!, RequiredLockFileName);
-        if (!File.Exists(lockPath))
+        string lockPath = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(entryPath))!, LockFileName);
+        if (requireNuGetLock && !File.Exists(lockPath))
         {
             return PreflightResult.Failure(
                 WorkflowErrorCodes.ScriptNugetLockMissing,
@@ -179,7 +180,8 @@ internal static class CsFileInputPreflight
         packageReferences = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         sources = [];
         var properties = new Dictionary<string, string>(StringComparer.Ordinal);
-        var entryBuildDirectives = new HashSet<string>(StringComparer.Ordinal);
+        var entryPropertyDirectives = new HashSet<string>(StringComparer.Ordinal);
+        var entryPackages = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var includes = new List<string>();
         var paths = new HashSet<string>(SourcePathComparer) { entryPath };
         if (!TryReadSource(entryPath, relativePath: null, out SourceInput entry, out byte[] entryBytes, out error))
@@ -222,26 +224,17 @@ internal static class CsFileInputPreflight
                     return false;
                 }
 
-                entryBuildDirectives.Add(directive.TrimEnd());
+                entryPropertyDirectives.Add(directive.TrimEnd());
                 continue;
             }
 
             if (directive.StartsWith("#:package", StringComparison.Ordinal))
             {
-                Match match = PackageDirective.Match(directive);
-                if (!match.Success || !ExactPackageVersion.IsMatch(match.Groups["version"].Value))
+                if (!TryAddPackageDirective(directive, entryPath, entryPackages, packageReferences, out error))
                 {
-                    error = $"A package directive must use an exact version: {line}";
                     return false;
                 }
 
-                if (!packageReferences.TryAdd(match.Groups["id"].Value, match.Groups["version"].Value))
-                {
-                    error = $"A package may be referenced only once: {match.Groups["id"].Value}";
-                    return false;
-                }
-
-                entryBuildDirectives.Add(directive.TrimEnd());
                 continue;
             }
 
@@ -285,12 +278,6 @@ internal static class CsFileInputPreflight
             }
         }
 
-        if (!packageReferences.ContainsKey("Devo6.WorkFlow.Engine"))
-        {
-            error = "A fixed-version Devo6.WorkFlow.Engine package directive is required.";
-            return false;
-        }
-
         foreach (string relativePath in includes)
         {
             if (!TryReadSource(entryPath, relativePath, out SourceInput include, out byte[] includeBytes, out error))
@@ -298,14 +285,25 @@ internal static class CsFileInputPreflight
                 return false;
             }
 
-            var permittedDirectives = new HashSet<string>(entryBuildDirectives, StringComparer.Ordinal);
+            var permittedProperties = new HashSet<string>(entryPropertyDirectives, StringComparer.Ordinal);
+            var includePackages = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             using var includeReader = new StreamReader(new MemoryStream(includeBytes));
             while (includeReader.ReadLine() is { } includeLine)
             {
-                if (includeLine.TrimStart().StartsWith("#:", StringComparison.Ordinal)
-                    && !permittedDirectives.Remove(includeLine.TrimEnd()))
+                if (includeLine.StartsWith("#:package", StringComparison.Ordinal))
                 {
-                    error = $"An included file may repeat only the entry file's build directives once each: {relativePath}: {includeLine}";
+                    if (!TryAddPackageDirective(includeLine, relativePath, includePackages, packageReferences, out error))
+                    {
+                        return false;
+                    }
+
+                    continue;
+                }
+
+                if (includeLine.TrimStart().StartsWith("#:", StringComparison.Ordinal)
+                    && !permittedProperties.Remove(includeLine.TrimEnd()))
+                {
+                    error = $"An included file may declare fixed-version packages and repeat the entry's properties once each: {relativePath}: {includeLine}";
                     return false;
                 }
             }
@@ -313,6 +311,42 @@ internal static class CsFileInputPreflight
             sources.Add(include);
         }
 
+        if (!packageReferences.ContainsKey("Devo6.WorkFlow.Engine"))
+        {
+            error = "A fixed-version Devo6.WorkFlow.Engine package directive is required.";
+            return false;
+        }
+
+        return true;
+    }
+
+    /// <summary>ファイル内の重複とファイル間の版の競合を検査し、固定パッケージ参照を集約します。</summary>
+    private static bool TryAddPackageDirective(string directive, string source, HashSet<string> filePackages,
+        Dictionary<string, string> packageReferences, out string error)
+    {
+        Match match = PackageDirective.Match(directive);
+        string id = match.Groups["id"].Value;
+        string version = match.Groups["version"].Value;
+        if (!match.Success || !ExactPackageVersion.IsMatch(version))
+        {
+            error = $"A package directive must use an exact version: {source}: {directive}";
+            return false;
+        }
+
+        if (!filePackages.Add(id))
+        {
+            error = $"A package may be referenced only once per file: {source}: {id}";
+            return false;
+        }
+
+        if (packageReferences.TryGetValue(id, out string? existing) && !string.Equals(existing, version, StringComparison.Ordinal))
+        {
+            error = $"Conflicting versions for package {id}: {existing} and {version} ({source}).";
+            return false;
+        }
+
+        packageReferences.TryAdd(id, version);
+        error = "";
         return true;
     }
 

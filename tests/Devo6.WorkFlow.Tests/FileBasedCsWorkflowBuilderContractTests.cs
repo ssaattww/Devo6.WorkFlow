@@ -221,14 +221,17 @@ public sealed class FileBasedCsWorkflowBuilderContractTests
         {
             FileBasedSdkRunContext first = FileBasedSdkRunContext.Create(root);
             FileBasedSdkRunContext second = FileBasedSdkRunContext.Create(root);
-            var environment = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
+            var environment = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["DOTNET_CLI_HOME"] = "caller-home",
+            };
 
             first.ApplyTo(environment);
 
             Assert.NotEqual(first.RunFileRoot, second.RunFileRoot);
             Assert.NotEqual(first.NuGetPackagesDirectory, second.NuGetPackagesDirectory);
             Assert.NotEqual(first.NuGetHttpCacheDirectory, second.NuGetHttpCacheDirectory);
-            Assert.Equal(first.CliHomeDirectory, environment["DOTNET_CLI_HOME"]);
+            Assert.Equal("caller-home", environment["DOTNET_CLI_HOME"]);
             Assert.Equal(first.NuGetPackagesDirectory, environment["NUGET_PACKAGES"]);
             Assert.Equal(first.NuGetHttpCacheDirectory, environment["NUGET_HTTP_CACHE_PATH"]);
             if (OperatingSystem.IsWindows())
@@ -325,6 +328,31 @@ public sealed class FileBasedCsWorkflowBuilderContractTests
         Assert.Equal(
             FileBasedCsWorkflowBuilder.GetFileBasedOutputLockPath(root, first, isWindows: true),
             FileBasedCsWorkflowBuilder.GetFileBasedOutputLockPath(root, second, isWindows: true));
+    }
+
+    /// <summary>一時領域の末尾区切りにかかわらず、成功した要求自身の領域だけを回収します。</summary>
+    [Fact]
+    public void SdkSessionCleanupAcceptsTrailingSeparator()
+    {
+        string root = Path.Combine(Path.GetTempPath(), "devo6-sdk-cleanup", Guid.NewGuid().ToString("N"));
+        try
+        {
+            FileBasedSdkRunContext context = FileBasedSdkRunContext.Create(root + Path.DirectorySeparatorChar);
+            string unrelated = Path.Combine(root, "other");
+            Directory.CreateDirectory(unrelated);
+
+            context.CleanupAfterSuccessfulUse();
+
+            Assert.False(Directory.Exists(context.SessionDirectory));
+            Assert.True(Directory.Exists(unrelated));
+        }
+        finally
+        {
+            if (Directory.Exists(root))
+            {
+                Directory.Delete(root, recursive: true);
+            }
+        }
     }
 
     /// <summary>
