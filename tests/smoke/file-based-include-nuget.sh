@@ -10,6 +10,9 @@ export XDG_RUNTIME_DIR="$work/runtime" XDG_CONFIG_HOME="$work/config" TMPDIR="$w
 export NUGET_PACKAGES="$work/packages" NUGET_HTTP_CACHE_PATH="$work/http"
 mkdir -p "$HOME/.nuget/NuGet" "$XDG_DATA_HOME" "$XDG_CONFIG_HOME" "$TMPDIR" "$work"/{build,feed,package,flow}
 mkdir -m 700 "$XDG_RUNTIME_DIR"
+# CI に他の SDK が同居していても、検証環境の親ディレクトリで対象 SDK を選択する。
+# ユーザー向けフローのディレクトリには global.json を追加しない。
+printf '{"sdk":{"version":"10.0.404","rollForward":"latestPatch","allowPrerelease":false}}\n' > "$work/global.json"
 version=0.0.0-local.smoke
 opts=(-p:TargetFrameworks=net10.0 "-p:PackageVersion=$version" -p:UseSharedCompilation=false -m:1 --disable-build-servers)
 
@@ -32,6 +35,8 @@ dotnet pack "$work/package/Child.Only.csproj" -c Release -o "$work/feed" -m:1 --
 printf '<configuration><packageSources><clear/><add key="smoke" value="%s"/></packageSources></configuration>\n' "$work/feed" > "$HOME/.nuget/NuGet/NuGet.Config"
 dotnet tool install Devo6.WorkFlow.Cli --version "$version" --tool-path "$work/tools" --configfile "$HOME/.nuget/NuGet/NuGet.Config"
 cd "$work/flow"
+sdk_version=$(dotnet --version)
+echo "Smoke SDK: $sdk_version"
 for f in Parent.cs Child.cs; do
     printf '#:property OutputType=Library\n#:property TargetFramework=net10.0\n#:property PublishAot=false\n#:package Devo6.WorkFlow.Engine@[%s]\n' "$version" > "$f"
 done
