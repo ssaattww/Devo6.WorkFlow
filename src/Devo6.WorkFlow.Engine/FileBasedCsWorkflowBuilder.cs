@@ -74,7 +74,7 @@ public sealed class FileBasedCsWorkflowBuilder
     }
 
     /// <summary>
-    /// 信頼済み `.cs` file を SDK 10.0.4xx で一度 restore し、assets を lock と照合後に build します。
+    /// 信頼済み `.cs` file を SDK 10.0.4xx で一度 restore し、assets を直接参照と任意の lock と照合後に build します。
     /// </summary>
     /// <param name="entryPath">class-only file-based workflow source。</param>
     /// <param name="hostPackageVersion">呼出元が実際に配布する Engine / CLI の NuGet package version。</param>
@@ -110,7 +110,18 @@ public sealed class FileBasedCsWorkflowBuilder
         string? entryName = null,
         IReadOnlyList<string>? configPaths = null,
         CancellationToken cancellationToken = default,
-        IReadOnlyList<CsxNuGetReference>? allowedNuGetReferences = null)
+        IReadOnlyList<CsxNuGetReference>? allowedNuGetReferences = null) =>
+        Validate(entryPath, hostPackageVersion, entryName, configPaths, cancellationToken, allowedNuGetReferences, false);
+
+    /// <summary>明示したロック必須条件を含め、ファイルベースフローを検証します。</summary>
+    internal WorkflowValidationResult Validate(
+        string entryPath,
+        string hostPackageVersion,
+        string? entryName,
+        IReadOnlyList<string>? configPaths,
+        CancellationToken cancellationToken,
+        IReadOnlyList<CsxNuGetReference>? allowedNuGetReferences,
+        bool requireNuGetLock)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(entryPath);
         string entryDirectory = Path.GetDirectoryName(Path.GetFullPath(entryPath))!;
@@ -134,7 +145,8 @@ public sealed class FileBasedCsWorkflowBuilder
             hostPackageVersion,
             cancellationToken,
             assemblyPath => metadataResult = FileBasedCsMetadataValidator.Validate(assemblyPath, entryName),
-            allowedNuGetReferences);
+            allowedNuGetReferences,
+            requireNuGetLock: requireNuGetLock);
         if (!buildResult.Succeeded)
         {
             return Failure(entryPath, buildResult.ErrorCode, FormatBuildFailure(buildResult));
@@ -164,7 +176,19 @@ public sealed class FileBasedCsWorkflowBuilder
         WorkflowExecutionOptions? options = null,
         IReadOnlyList<string>? configPaths = null,
         CancellationToken cancellationToken = default,
-        IReadOnlyList<CsxNuGetReference>? allowedNuGetReferences = null)
+        IReadOnlyList<CsxNuGetReference>? allowedNuGetReferences = null) =>
+        Run(entryPath, hostPackageVersion, entryName, options, configPaths, cancellationToken, allowedNuGetReferences, false);
+
+    /// <summary>明示したロック必須条件を含め、ファイルベースフローを実行します。</summary>
+    internal WorkflowResult Run(
+        string entryPath,
+        string hostPackageVersion,
+        string? entryName,
+        WorkflowExecutionOptions? options,
+        IReadOnlyList<string>? configPaths,
+        CancellationToken cancellationToken,
+        IReadOnlyList<CsxNuGetReference>? allowedNuGetReferences,
+        bool requireNuGetLock)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(entryPath);
         string entryDirectory = Path.GetDirectoryName(Path.GetFullPath(entryPath))!;
@@ -201,7 +225,8 @@ public sealed class FileBasedCsWorkflowBuilder
                 executionResult = FileBasedWorkflowExecutor.Execute(
                     assemblyPath, providerTypeName, qualifiedEntryName, options, cancellationToken);
             },
-            allowedNuGetReferences);
+            allowedNuGetReferences,
+            requireNuGetLock: requireNuGetLock);
         if (!buildResult.Succeeded)
         {
             return ExecutionFailure(entryPath, buildResult.ErrorCode, FormatBuildFailure(buildResult));
@@ -280,7 +305,8 @@ public sealed class FileBasedCsWorkflowBuilder
         CancellationToken cancellationToken,
         Action<string>? afterBuild,
         IReadOnlyList<CsxNuGetReference>? allowedNuGetReferences,
-        bool propagateCancellation = false)
+        bool propagateCancellation = false,
+        bool requireNuGetLock = false)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(entryPath);
         FileBasedSdkRunContext? sdkRunContext = null;
@@ -306,7 +332,8 @@ public sealed class FileBasedCsWorkflowBuilder
         CsFileInputPreflight.PreflightResult preflight = CsFileInputPreflight.Validate(
             fullEntryPath,
             CsFileInputPreflight.CurrentHostTargetFramework,
-            allowedNuGetReferences);
+            allowedNuGetReferences,
+            requireNuGetLock);
         if (!preflight.Succeeded)
         {
             return Failure(preflight.ErrorCode, preflight.ErrorMessage);
@@ -338,7 +365,14 @@ public sealed class FileBasedCsWorkflowBuilder
                 $"The Devo6.WorkFlow.Engine package version must exactly match the host package version {hostPackageVersion}.");
         }
 
-        if (!TryReadAndValidateLock(preflight, fullEntryPath, out FileBasedNuGetLock? lockFile, out string lockError))
+        if (requireNuGetLock && preflightSdkSettings[lockPath] is null)
+        {
+            return Failure(WorkflowErrorCodes.ScriptNugetLockMissing, $"NuGet lock file was not found: {lockPath}");
+        }
+
+        FileBasedNuGetLock? lockFile = null;
+        if (preflightSdkSettings[lockPath] is not null
+            && !TryReadAndValidateLock(preflight, fullEntryPath, out lockFile, out string lockError))
         {
             return Failure(WorkflowErrorCodes.ScriptNugetLockMismatch, lockError);
         }
@@ -483,7 +517,7 @@ public sealed class FileBasedCsWorkflowBuilder
                 || !TryValidateEffectiveProject(
                     evaluationResult.StandardOutput,
                     preflight,
-                    lockFile!,
+                    lockFile,
                     expectedSdkSdksPath,
                     selectedSdkVersion,
                     GetSdkArtifactsDirectory(fullEntryPath, sdkRunContext.RunFileRoot),
@@ -567,7 +601,7 @@ public sealed class FileBasedCsWorkflowBuilder
             if (assetsPath is null || !TryValidateAssets(
                     assetsPath,
                     preflight,
-                    lockFile!,
+                    lockFile,
                     sdkRunContext.NuGetPackagesDirectory,
                     out assetsError))
             {
@@ -598,7 +632,7 @@ public sealed class FileBasedCsWorkflowBuilder
             {
                 buildResult = sdkRunner.Run(
                     WithSdkIdentityCapture(
-                        ["build", fullEntryPath, "--no-restore", "--verbosity", "quiet", RestorePackagesPathArgument(sdkRunContext)],
+                        ["build", fullEntryPath, "--no-restore", "--verbosity", "quiet", RestorePackagesPathArgument(sdkRunContext), "-p:CopyLocalLockFileAssemblies=true"],
                         sdkIdentityTargetsPath,
                         GetSdkIdentityRecordPath(sdkRunContext, "build")),
                     workingDirectory,
@@ -781,7 +815,7 @@ public sealed class FileBasedCsWorkflowBuilder
     private static bool TryValidateAssets(
         string assetsPath,
         CsFileInputPreflight.PreflightResult preflight,
-        FileBasedNuGetLock lockFile,
+        FileBasedNuGetLock? lockFile,
         string expectedNuGetPackagesDirectory,
         out string error)
     {
@@ -846,10 +880,17 @@ public sealed class FileBasedCsWorkflowBuilder
                 });
             }
 
-            if (actual.Count != lockFile.ResolvedDependencies.Count
+            if (preflight.PackageReferences.Any(reference => !actual.TryGetValue(reference.Key, out FileBasedLockedPackage? resolved)
+                    || !string.Equals(reference.Value, resolved.Version, StringComparison.OrdinalIgnoreCase)))
+            {
+                error = "Restored direct package versions do not match the exact file-based directives.";
+                return false;
+            }
+
+            if (lockFile is not null && (actual.Count != lockFile.ResolvedDependencies.Count
                 || lockFile.ResolvedDependencies.Any(locked => !actual.TryGetValue(locked.PackageId, out FileBasedLockedPackage? resolved)
                     || !string.Equals(locked.Version, resolved.Version, StringComparison.OrdinalIgnoreCase)
-                    || locked.Direct != resolved.Direct))
+                    || locked.Direct != resolved.Direct)))
             {
                 error = "Resolved NuGet package versions or direct/transitive flags do not match the lock file.";
                 return false;
@@ -869,14 +910,14 @@ public sealed class FileBasedCsWorkflowBuilder
             }
 
             IReadOnlyList<string> restoredSources = restore.GetProperty("sources").EnumerateObject().Select(item => item.Name).ToArray();
-            if (!PackageSourcesEqual(restoredSources, lockFile.PackageSources, Path.GetDirectoryName(preflight.LockFilePath)!))
+            if (lockFile is not null && !PackageSourcesEqual(restoredSources, lockFile.PackageSources, Path.GetDirectoryName(preflight.LockFilePath)!))
             {
                 error = "Restored NuGet package sources do not match the lock file.";
                 return false;
             }
 
             if (restore.TryGetProperty("runtimeIdentifier", out JsonElement runtimeIdentifier)
-                && !string.Equals(runtimeIdentifier.GetString() ?? "", lockFile.RuntimeIdentifier ?? "", StringComparison.OrdinalIgnoreCase))
+                && !string.Equals(runtimeIdentifier.GetString() ?? "", lockFile?.RuntimeIdentifier ?? "", StringComparison.OrdinalIgnoreCase))
             {
                 error = "Restored runtime identifier does not match the lock file.";
                 return false;
@@ -897,7 +938,7 @@ public sealed class FileBasedCsWorkflowBuilder
     private static bool TryValidateEffectiveProject(
         string evaluationJson,
         CsFileInputPreflight.PreflightResult preflight,
-        FileBasedNuGetLock lockFile,
+        FileBasedNuGetLock? lockFile,
         string expectedSdkSdksPath,
         string expectedSdkVersion,
         string expectedArtifactsDirectory,
@@ -908,7 +949,7 @@ public sealed class FileBasedCsWorkflowBuilder
         return ValidateEffectiveProjectJson(
             evaluationJson,
             preflight.PackageReferences,
-            lockFile.PackageSources,
+            lockFile?.PackageSources ?? ReadPackageSources(Path.GetDirectoryName(entryPath)!),
             expectedSdkSdksPath,
             expectedArtifactsDirectory,
             entryPath,
@@ -1033,7 +1074,7 @@ public sealed class FileBasedCsWorkflowBuilder
                 string[] sources = restoreSources.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
                 if (!PackageSourcesEqual(sources, expectedSources, Path.GetDirectoryName(entryPath)!))
                 {
-                    error = "The evaluated NuGet source override does not match the required lock sources.";
+                    error = "The evaluated NuGet source override does not match the configured sources.";
                     return false;
                 }
             }
@@ -1570,8 +1611,31 @@ public sealed class FileBasedCsWorkflowBuilder
 
         return paths.ToDictionary(
             path => path,
-            path => File.Exists(path) ? ComputeFileHash(path) : null,
+            path => pathComparer.Equals(path, lockPath)
+                ? ReadOptionalLockFingerprint(path)
+                : File.Exists(path) ? ComputeFileHash(path) : null,
             pathComparer);
+    }
+
+    /// <summary>未配置のロックだけを許容し、配置済みのロックは内容を照合します。</summary>
+    private static string? ReadOptionalLockFingerprint(string path)
+    {
+        FileAttributes attributes;
+        try
+        {
+            attributes = File.GetAttributes(path);
+        }
+        catch (FileNotFoundException) when (new FileInfo(path).LinkTarget is null)
+        {
+            return null;
+        }
+
+        if ((attributes & FileAttributes.Directory) != 0 || !File.Exists(path))
+        {
+            throw new IOException($"NuGet lock path is not a readable file: {path}");
+        }
+
+        return ComputeFileHash(path);
     }
 
     /// <summary>
@@ -1758,7 +1822,6 @@ internal interface IFileBasedSdkRunner
 /// <param name="SessionDirectory">この要求だけが所有する一時 directory。</param>
 /// <param name="SessionParentDirectory">要求専用 directory を作成した root。</param>
 /// <param name="RunFileRoot">SDK の file-based assets と成果物を保存する root。</param>
-/// <param name="CliHomeDirectory">要求専用の .NET CLI home。</param>
 /// <param name="DataDirectory">要求専用の platform data home。</param>
 /// <param name="RuntimeDirectory">要求専用の runtime scratch directory。</param>
 /// <param name="TemporaryDirectory">要求専用の temporary directory。</param>
@@ -1768,7 +1831,6 @@ internal sealed record FileBasedSdkRunContext(
     string SessionDirectory,
     string SessionParentDirectory,
     string RunFileRoot,
-    string CliHomeDirectory,
     string DataDirectory,
     string RuntimeDirectory,
     string TemporaryDirectory,
@@ -1778,7 +1840,7 @@ internal sealed record FileBasedSdkRunContext(
     private int cleanupStarted;
 
     /// <summary>
-    /// SDK runfile、CLI、NuGet、temporary data が要求間で共有されない path を作成します。
+    /// SDK runfile、NuGet cache、temporary data が要求間で共有されない path を作成します。
     /// </summary>
     /// <param name="baseRunFileRoot">隔離 directory を置く application-owned root。</param>
     /// <returns>今回だけ使用する SDK process context。</returns>
@@ -1796,7 +1858,6 @@ internal sealed record FileBasedSdkRunContext(
                 UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
         }
 
-        string cliHomeDirectory = Path.Combine(sessionDirectory, "cli");
         string dataDirectory = Path.Combine(sessionDirectory, "data");
         string runtimeDirectory = Path.Combine(sessionDirectory, "runtime");
         string temporaryDirectory = Path.Combine(sessionDirectory, "temp");
@@ -1809,7 +1870,6 @@ internal sealed record FileBasedSdkRunContext(
 
         foreach (string directory in new[]
         {
-            cliHomeDirectory,
             dataDirectory,
             runtimeDirectory,
             temporaryDirectory,
@@ -1824,7 +1884,6 @@ internal sealed record FileBasedSdkRunContext(
             sessionDirectory,
             Path.GetFullPath(baseRunFileRoot),
             runFileRoot,
-            cliHomeDirectory,
             dataDirectory,
             runtimeDirectory,
             temporaryDirectory,
@@ -1843,7 +1902,7 @@ internal sealed record FileBasedSdkRunContext(
         }
 
         string fullSessionDirectory = Path.GetFullPath(SessionDirectory);
-        string fullParentDirectory = Path.GetFullPath(SessionParentDirectory);
+        string fullParentDirectory = Path.TrimEndingDirectorySeparator(Path.GetFullPath(SessionParentDirectory));
         string sessionName = Path.GetFileName(fullSessionDirectory);
         if (!string.Equals(Path.GetDirectoryName(fullSessionDirectory), fullParentDirectory, PathComparison)
             || !sessionName.StartsWith("devo6-sdk-", StringComparison.Ordinal)
@@ -1880,7 +1939,6 @@ internal sealed record FileBasedSdkRunContext(
     /// <param name="environment">起動する process の環境変数。</param>
     internal void ApplyTo(IDictionary<string, string?> environment)
     {
-        environment["DOTNET_CLI_HOME"] = CliHomeDirectory;
         environment["NUGET_PACKAGES"] = NuGetPackagesDirectory;
         environment["NUGET_HTTP_CACHE_PATH"] = NuGetHttpCacheDirectory;
         if (OperatingSystem.IsWindows())

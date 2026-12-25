@@ -41,11 +41,11 @@ public sealed class CsFileInputPreflightTests
         }
     }
 
-    /// <summary>親と同じビルド指定を繰り返す子を、親・子どちらの入口からも受理します。</summary>
+    /// <summary>子固有のパッケージは親・子どちらの入口からも受理し、親子共通のパッケージは集約します。</summary>
     [Fact]
-    public void PreflightAcceptsMatchingChildDirectivesFromEitherEntry()
+    public void PreflightCombinesPackagesForTheSelectedEntry()
     {
-        string entry = CreateFileBasedSource("#:include Greeting.cs\n#:package Example@[1.0.0]");
+        string entry = CreateFileBasedSource("#:include Greeting.cs\n#:package Parent.Only@[2.0.0]");
         string directory = Path.GetDirectoryName(entry)!;
         try
         {
@@ -55,9 +55,8 @@ public sealed class CsFileInputPreflightTests
                 #:property OutputType=Library
                 #:property TargetFramework=net10.0
                 #:property PublishAot=false
-                #:package Devo6.WorkFlow.Engine@[0.1.0]
+                #:package devo6.workflow.engine@[0.1.0]
                 """);
-            File.WriteAllText(Path.Combine(directory, "devo6.nuget.lock.yaml"), "version: 1\n");
 
             var parentResult = CsFileInputPreflight.Validate(entry, "net10.0");
             var childResult = CsFileInputPreflight.Validate(child, "net10.0");
@@ -66,6 +65,50 @@ public sealed class CsFileInputPreflightTests
             Assert.True(childResult.Succeeded, childResult.ErrorMessage);
             Assert.Equal(new[] { entry, child }, parentResult.Sources.Select(source => source.FullPath));
             Assert.Equal(child, Assert.Single(childResult.Sources).FullPath);
+            Assert.Equal(3, parentResult.PackageReferences.Count);
+            Assert.Equal("1.0.0", parentResult.PackageReferences["Example"]);
+            Assert.Equal("2.0.0", parentResult.PackageReferences["Parent.Only"]);
+            Assert.Equal(2, childResult.PackageReferences.Count);
+            Assert.Equal("1.0.0", childResult.PackageReferences["Example"]);
+            Assert.False(childResult.PackageReferences.ContainsKey("Parent.Only"));
+
+            var restricted = CsFileInputPreflight.Validate(entry, "net10.0",
+                [new("Devo6.WorkFlow.Engine", "0.1.0"), new("Parent.Only", "2.0.0")]);
+            Assert.Equal(WorkflowErrorCodes.ScriptReferenceNotAllowed, restricted.ErrorCode);
+            Assert.Contains("Example", restricted.ErrorMessage);
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    /// <summary>兄弟のファイルが同じパッケージを使う場合、版を一つに揃えます。</summary>
+    [Theory]
+    [InlineData("1.2.3", true)]
+    [InlineData("2.0.0", false)]
+    public void SiblingFilesShareOneVersionForEachPackage(string siblingVersion, bool expectedSuccess)
+    {
+        string entry = CreateFileBasedSource("#:include First.cs\n#:include Second.cs");
+        string directory = Path.GetDirectoryName(entry)!;
+        try
+        {
+            File.WriteAllText(Path.Combine(directory, "First.cs"), "#:package Shared.Dependency@[1.2.3]");
+            File.WriteAllText(Path.Combine(directory, "Second.cs"), $"#:package shared.dependency@[{siblingVersion}]");
+
+            var result = CsFileInputPreflight.Validate(entry, "net10.0");
+
+            Assert.Equal(expectedSuccess, result.Succeeded);
+            if (expectedSuccess)
+            {
+                Assert.Equal(2, result.PackageReferences.Count);
+                Assert.Equal("1.2.3", result.PackageReferences["Shared.Dependency"]);
+            }
+            else
+            {
+                Assert.Equal(WorkflowErrorCodes.ScriptFileDirectiveInvalid, result.ErrorCode);
+                Assert.Contains("Second.cs", result.ErrorMessage);
+            }
         }
         finally
         {
@@ -83,7 +126,10 @@ public sealed class CsFileInputPreflightTests
     [InlineData("#:include missing.cs")]
     [InlineData("#:include main.cs")]
     [InlineData("#:include Helper.cs\n#:include Helper.cs")]
-    [InlineData("#:include Helper.cs", "#:package Test@[1.0.0]")]
+    [InlineData("#:include Helper.cs", "#:package Test@1.*")]
+    [InlineData("#:include Helper.cs", " #:package Test@[1.0.0]")]
+    [InlineData("#:include Helper.cs", "#:package Test@[1.0.0]\n#:package test@[1.0.0]")]
+    [InlineData("#:include Helper.cs", "#:sdk Unsupported.Sdk")]
     [InlineData("#:include Helper.cs", "#:package Devo6.WorkFlow.Engine@[0.2.0]")]
     [InlineData("#:include Helper.cs", "#:property OutputType=Exe")]
     [InlineData("#:include Helper.cs", "#:property RuntimeIdentifier=linux-x64")]
@@ -133,16 +179,19 @@ public sealed class CsFileInputPreflightTests
     }
 
     /// <summary>
-    /// net10.0 ホストでも Engine の推移依存を含む入力は専用 lock 欠落時に復元前拒否します。
+    /// --locked を指定した場合は、ロックファイルの欠落を復元前に報告します。
     /// </summary>
-    [Fact(DisplayName = "net10 host rejects .cs input when the mandatory lock file is missing")]
-    public void Net10HostRejectsMissingMandatoryLockBeforeNuGetResolution()
+    [Theory(DisplayName = "explicit --locked requires an existing lock before SDK restore")]
+    [InlineData("run")]
+    [InlineData("validate")]
+    public void ExplicitLockedModeRejectsMissingLockBeforeNuGetResolution(string command)
     {
         string sourcePath = CreateFileBasedSource();
         var provider = new CountingGraphProvider();
 
-        CsFileInputPreflight.PreflightResult preflight = CsFileInputPreflight.Validate(sourcePath, Net10Host);
-        int exitCode = Program.Run(["run", sourcePath], provider, Net10Host);
+        CsFileInputPreflight.PreflightResult preflight = CsFileInputPreflight.Validate(
+            sourcePath, Net10Host, allowedNuGetReferences: null, requireNuGetLock: true);
+        int exitCode = Program.Run([command, sourcePath, "--locked"], provider, Net10Host);
 
         Assert.False(preflight.Succeeded);
         Assert.Equal(WorkflowErrorCodes.ScriptNugetLockMissing, preflight.ErrorCode);
@@ -579,22 +628,51 @@ public sealed class CsFileInputPreflightTests
 
 #if NET10_0
     /// <summary>
-    /// Engine だけを参照する .cs でも lock file が無ければ SDK runner の restore を呼びません。
+    /// ロックを省略した既定のビルドは、SDK の検証まで進みます。
     /// </summary>
-    [Fact(DisplayName = "net10 Engine-only source rejects missing lock before SDK restore")]
-    public void EngineOnlyMissingLockDoesNotInvokeRestore()
+    [Fact(DisplayName = "default net10 Engine-only source proceeds to SDK without a lock")]
+    public void DefaultModeStartsSdkWithoutLock()
     {
         string sourcePath = CreateFileBasedSource();
+        var runner = new RecordingSdkRunner(sdkVersion: "9.0.100");
+        var builder = new FileBasedCsWorkflowBuilder(runner);
+
+        using FileBasedCsBuildResult result = builder.Build(sourcePath, "0.1.0");
+
+        Assert.Equal(WorkflowErrorCodes.ScriptSdkUnavailable, result.ErrorCode);
+        Assert.Equal("--version", Assert.Single(Assert.Single(runner.Calls)));
+    }
+
+    /// <summary>
+    /// ロックパスがディレクトリやリンク切れなら、任意モードでも未配置とは扱いません。
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void DefaultModeRejectsExistingInvalidLockPath(bool brokenLink)
+    {
+        if (brokenLink && OperatingSystem.IsWindows())
+        {
+            return;
+        }
+        string sourcePath = CreateFileBasedSource();
+        string lockPath = Path.Combine(Path.GetDirectoryName(sourcePath)!, "devo6.nuget.lock.yaml");
+        if (brokenLink)
+        {
+            File.CreateSymbolicLink(lockPath, lockPath + ".missing");
+        }
+        else
+        {
+            Directory.CreateDirectory(lockPath);
+        }
+
         var runner = new RecordingSdkRunner();
         var builder = new FileBasedCsWorkflowBuilder(runner);
 
-        FileBasedCsBuildResult result = builder.Build(sourcePath, "0.1.0");
+        using FileBasedCsBuildResult result = builder.Build(sourcePath, "0.1.0");
 
         Assert.False(result.Succeeded);
-        Assert.True(
-            result.ErrorCode == WorkflowErrorCodes.ScriptNugetLockMissing,
-            $"{result.ErrorCode}: {result.ErrorMessage}");
-        Assert.DoesNotContain(runner.Calls, call => call.Count > 0 && call[0] == "restore");
+        Assert.Contains(lockPath, result.ErrorMessage, StringComparison.Ordinal);
         Assert.Empty(runner.Calls);
     }
 

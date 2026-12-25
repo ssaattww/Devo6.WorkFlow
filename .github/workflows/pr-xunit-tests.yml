@@ -68,6 +68,12 @@ jobs:
           done
           exit "$status"
 
+      - name: File-based workflow smoke test
+        shell: bash
+        run: |
+          set -o pipefail
+          bash tests/smoke/file-based-include-nuget.sh 2>&1 | tee TestResults/file-based-smoke.log
+
       - name: Diff check
         if: always()
         shell: bash
